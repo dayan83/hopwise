@@ -93,7 +93,7 @@ def test_complete_loop_preserves_output_items_and_call_ids(search, monkeypatch):
     for request in client.requests:
         assert request["parallel_tool_calls"] is False
         assert request["store"] is False
-        assert len(request["tools"]) == 2
+        assert len(request["tools"]) == 4
         assert "only from tool results" in request["instructions"]
     assert services.mock_calls == [
         call.search("Richmond", None, transport=None),
@@ -113,13 +113,13 @@ def test_complete_loop_preserves_output_items_and_call_ids(search, monkeypatch):
 
 @pytest.mark.parametrize("case_id,time_description,passenger", [
     ("glen_waverley_no_estimate",
-     "Scheduled departure: 2026-11-18 10:05:00 AEDT; real-time estimate unavailable.",
+     "Scheduled 10:05 am; real-time estimate unavailable.",
      "Timing comparison unavailable: a scheduled time or real-time estimate is missing."),
     ("richmond_30_seconds_early",
-     "Estimated departure: 2026-11-18 09:57:30 AEDT; scheduled departure: 2026-11-18 09:58:00 AEDT.",
+     "9:57 am (estimated); Scheduled 9:58 am.",
      "Slightly early (estimated)."),
     ("richmond_30_seconds_late",
-     "Estimated departure: 2026-11-18 09:58:30 AEDT; scheduled departure: 2026-11-18 09:58:00 AEDT.",
+     "9:58 am (estimated); Scheduled 9:58 am.",
      "Estimate is close to the schedule; timing may change."),
 ])
 def test_timing_presentation_contract_reaches_model_and_trace_from_baseline_fixtures(
@@ -170,8 +170,9 @@ def test_disruption_response_policy_separates_stated_hours_from_actual_impact():
     policy = " ".join(INSTRUCTIONS.split())
     for requirement in (
         "For departure questions, lead with departure times, destinations, platforms and supplied delay information.",
-        "Summarise directly associated notices briefly when their immediate relevance is unclear",
-        "keep the association and any explicit safety information visible",
+        "Use board.passenger_notice_selection for deterministic notice presentation",
+        "Keep relevant main warnings brief and visible",
+        "When the user explicitly asks about disruptions or notice details, use the original records",
         "Use relevance annotations as limited date/stop evidence, not a verdict of impact.",
         "If notice text explicitly states operating hours, briefly relate those stated hours to the departure, identifying this as interpretation of the notice text.",
         "Different described hours do not prove non-impact.",
@@ -186,7 +187,7 @@ def test_disruption_response_policy_separates_stated_hours_from_actual_impact():
 
 @pytest.mark.parametrize("variant", ["overnight", "missing_description", "safety"])
 def test_disruption_policy_reaches_model_without_removing_associated_notices(monkeypatch, variant):
-    """Retain notices and evidence; only instructions govern the model's wording."""
+    """Retain raw notices and send conservative presentation guidance to the model."""
     def forbidden(*args, **kwargs):
         pytest.fail("Disruption policy regressions must not use live APIs or real credentials")
 
@@ -239,6 +240,8 @@ def test_disruption_policy_reaches_model_without_removing_associated_notices(mon
     assert entry["unresolved_disruption_ids"] == []
     assert board["contextual_notices"] == []
     assert board["route_notices"] == {}
+    assert [item["disruption_id"] for item in board["passenger_notice_selection"]["main"]] == [5101]
+    assert board["passenger_notice_selection"]["main"][0]["impact_confirmed"] is False
     captured_notice = trace.tool_calls[-1]["result"]["board"]["departures"][0]["associated_disruptions"][0]
     assert captured_notice["description"] == original_notice["description"]
     assert captured_notice["disruption_id"] == 5101

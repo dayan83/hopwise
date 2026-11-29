@@ -80,9 +80,10 @@ class RecordingClient:
                 parse_status = "parsed" if isinstance(parsed, dict) else "not_an_object"
                 if isinstance(parsed, dict):
                     # Invalid/unexpected fields are not copied into evaluation artifacts.
-                    omitted_fields = bool(set(parsed) - {"query", "stop_id", "limit"})
+                    fields = {"query", "stop_id", "origin_stop_id", "destination_stop_id", "limit", "line_name"}
+                    omitted_fields = bool(set(parsed) - fields)
                     arguments = {key: _safe_value(value, (self.api_key,))
-                                 for key, value in parsed.items() if key in {"query", "stop_id", "limit"}}
+                                 for key, value in parsed.items() if key in fields}
             self.requested_tool_calls.append({
                 "sequence": len(self.requested_tool_calls) + 1,
                 "request_index": request_index,

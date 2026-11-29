@@ -29,6 +29,11 @@ EVALS = Path(__file__).resolve().parent
 DATASET_PATH = EVALS / "multiturn_dataset.json"
 SCRIPTS_PATH = EVALS / "multiturn_scripts.json"
 RESULTS_DIR = EVALS / "results" / "multiturn"
+SUITES = {
+    "basic": (DATASET_PATH, SCRIPTS_PATH, RESULTS_DIR),
+    "destination": (EVALS / "destination_dataset.json", EVALS / "destination_scripts.json",
+                    EVALS / "results" / "destination"),
+}
 
 
 def _load(path):
@@ -115,7 +120,9 @@ class TurnRecordingClient(RecordingClient):
 
 
 def _preferences_snapshot(values, secrets=()):
-    if not isinstance(values, dict) or set(values) != {"station_name", "departure_limit"}:
+    if (not isinstance(values, dict) or set(values) not in (
+            {"station_name", "departure_limit"},
+            {"station_name", "departure_limit", "destination_name"})):
         return None
     return {key: redact_text(value, secrets=secrets) if isinstance(value, str) else value
             for key, value in values.items()}
@@ -209,6 +216,7 @@ def run_suite(*, client_factory=None, model="scripted-offline", dataset_path=DAT
               execution_mode=None, check_answers=False):
     dataset_path = Path(dataset_path)
     dataset = load_dataset(dataset_path)
+    check_answers = check_answers or dataset.get("answer_checks_required", False)
     scenarios = [item for item in dataset["scenarios"] if scenario_id is None or item["scenario_id"] == scenario_id]
     if not scenarios:
         raise ValueError("Unknown multi-turn scenario")
@@ -265,11 +273,12 @@ def run_suite(*, client_factory=None, model="scripted-offline", dataset_path=DAT
     return summary
 
 
-def run_real_suite(*, enabled=False, model=None, scenario_id=None, results_dir=RESULTS_DIR):
+def run_real_suite(*, enabled=False, model=None, scenario_id=None, results_dir=RESULTS_DIR,
+                   dataset_path=DATASET_PATH):
     """Only this explicit boundary loads credentials and constructs an SDK client."""
     if enabled is not True:
         raise ValueError("Real-LLM evaluations require explicit --real-llm opt-in")
-    dataset = load_dataset()
+    dataset = load_dataset(dataset_path)
     if scenario_id is not None and scenario_id not in {item["scenario_id"] for item in dataset["scenarios"]}:
         raise ValueError("Unknown multi-turn scenario")
     load_dotenv(EVALS.parent / ".env", override=False)
@@ -281,6 +290,7 @@ def run_real_suite(*, enabled=False, model=None, scenario_id=None, results_dir=R
     with OpenAI(timeout=30.0, max_retries=0) as client:
         return run_suite(client_factory=lambda scenario, turn: client, model=selected_model,
                          scenario_id=scenario_id, results_dir=results_dir,
+                         dataset_path=dataset_path,
                          execution_mode="real-llm", check_answers=True)
 
 
@@ -290,28 +300,34 @@ def main(argv=None):
     group.add_argument("--all", action="store_true", help="Run all scenarios (the default).")
     group.add_argument("--scenario", help="Run one scenario ID.")
     group.add_argument("--review-run", type=Path, help="Summarize edited reviews.csv for a saved run, fully offline.")
+    parser.add_argument("--suite", choices=SUITES, default="basic", help="Golden suite; the existing basic suite remains the default.")
     parser.add_argument("--real-llm", action="store_true", help="Explicitly enable paid OpenAI calls; PTV stays on fixed fixtures.")
     parser.add_argument("--model", help="Real Responses model, defaults to OPENAI_MODEL; requires --real-llm.")
-    parser.add_argument("--results-dir", type=Path, default=RESULTS_DIR)
+    parser.add_argument("--results-dir", type=Path, help="Override the selected suite's result directory.")
     args = parser.parse_args(argv)
     if args.model is not None and not args.real_llm:
         parser.error("--model requires explicit --real-llm opt-in")
     if args.review_run is not None and args.real_llm:
         parser.error("--review-run is offline and cannot be combined with --real-llm")
+    dataset_path, scripts_path, default_results = SUITES[args.suite]
+    results_dir = args.results_dir if args.results_dir is not None else default_results
     try:
         if args.review_run is not None:
             review = summarize_reviews(args.review_run)
             print(f"Fully reviewed turns: {review['fully_reviewed_turns']}/{review['turns']}")
             print("Review summary: " + str(args.review_run / "review_summary.json"))
             return 0
-        summary = (run_real_suite(enabled=True, model=args.model, scenario_id=args.scenario, results_dir=args.results_dir)
-                   if args.real_llm else run_suite(results_dir=args.results_dir, scenario_id=args.scenario))
+        summary = (run_real_suite(enabled=True, model=args.model, scenario_id=args.scenario, results_dir=results_dir,
+                                  dataset_path=dataset_path)
+                   if args.real_llm else run_suite(results_dir=results_dir, scenario_id=args.scenario,
+                                                  dataset_path=dataset_path, scripts_path=scripts_path,
+                                                  check_answers=args.suite == "destination"))
     except APIError:
         raise SystemExit("Unable to initialize the OpenAI evaluation client.") from None
     except (OSError, ValueError, KeyError, TypeError):
         raise SystemExit("Unable to run evaluations or review. Check dataset, output directory and review labels; real mode also requires OPENAI_API_KEY and OPENAI_MODEL or --model.") from None
     print(f"Scenarios passed: {summary['scenarios_passed']}/{summary['scenarios_attempted']}; turn errors: {summary['turns_with_errors']}; fixture misses: {summary['fixture_misses']}")
-    print("Results: " + str(args.results_dir / summary["run_id"] / "summary.json"))
+    print("Results: " + str(results_dir / summary["run_id"] / "summary.json"))
     if summary["answer_checks_enabled"]:
         print(f"Orchestration: {summary['scenarios_orchestration_passed']}/{summary['scenarios_attempted']} scenarios; answer coverage: {summary['turns_answer_checks_passed']}/{summary['turns_attempted']} turns. Manual review still required.")
     return 0 if summary["passed"] else 1

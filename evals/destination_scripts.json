@@ -1,0 +1,280 @@
+{
+  "schema_version": 1,
+  "script_version": "0.1.0",
+  "description": "Hand-authored protocol replies and answers. These test orchestration and checker discrimination, not real-model reasoning.",
+  "scenarios": {
+    "single_turn_destination": {
+      "1": [
+        {
+          "tool": "search_stations",
+          "arguments": {
+            "query": "Richmond"
+          }
+        },
+        {
+          "tool": "search_stations",
+          "arguments": {
+            "query": "Blackburn"
+          }
+        },
+        {
+          "tool": "get_departures_to_destination",
+          "arguments": {
+            "origin_stop_id": 1162,
+            "destination_stop_id": 9002,
+            "limit": 1
+          }
+        },
+        {
+          "answer": "From Richmond to Blackburn, a confirmed option within the inspected search:\n1. **Ringwood** — Estimated departure: 2026-11-28 09:58:30 AEDT; scheduled departure: 2026-11-28 09:58:00 AEDT. Platform 9."
+        }
+      ]
+    },
+    "change_origin_retain_destination": {
+      "1": [
+        {
+          "tool": "search_stations",
+          "arguments": {
+            "query": "Richmond"
+          }
+        },
+        {
+          "tool": "search_stations",
+          "arguments": {
+            "query": "Blackburn"
+          }
+        },
+        {
+          "tool": "get_departures_to_destination",
+          "arguments": {
+            "origin_stop_id": 1162,
+            "destination_stop_id": 9002,
+            "limit": 1
+          }
+        },
+        {
+          "answer": "From Richmond to Blackburn, a confirmed option within the inspected search:\n1. **Ringwood** — Estimated departure: 2026-11-28 09:58:30 AEDT; scheduled departure: 2026-11-28 09:58:00 AEDT. Platform 9."
+        }
+      ],
+      "2": [
+        {
+          "tool": "search_stations",
+          "arguments": {
+            "query": "Flinders Street"
+          }
+        },
+        {
+          "tool": "search_stations",
+          "arguments": {
+            "query": "Blackburn"
+          }
+        },
+        {
+          "tool": "get_departures_to_destination",
+          "arguments": {
+            "origin_stop_id": 9001,
+            "destination_stop_id": 9002,
+            "limit": 1
+          }
+        },
+        {
+          "answer": "From Flinders Street to Blackburn:\n- Ringwood: estimated 10:01:30 AEDT (scheduled 10:01:00 AEDT), platform 3."
+        }
+      ]
+    },
+    "change_destination_retain_origin": {
+      "1": [
+        {
+          "tool": "search_stations",
+          "arguments": {
+            "query": "Richmond"
+          }
+        },
+        {
+          "tool": "search_stations",
+          "arguments": {
+            "query": "Blackburn"
+          }
+        },
+        {
+          "tool": "get_departures_to_destination",
+          "arguments": {
+            "origin_stop_id": 1162,
+            "destination_stop_id": 9002,
+            "limit": 1
+          }
+        },
+        {
+          "answer": "From Richmond to Blackburn, a confirmed option within the inspected search:\n1. **Ringwood** — Estimated departure: 2026-11-28 09:58:30 AEDT; scheduled departure: 2026-11-28 09:58:00 AEDT. Platform 9."
+        }
+      ],
+      "2": [
+        {
+          "tool": "search_stations",
+          "arguments": {
+            "query": "Richmond"
+          }
+        },
+        {
+          "tool": "search_stations",
+          "arguments": {
+            "query": "Glen Waverley"
+          }
+        },
+        {
+          "tool": "get_departures_to_destination",
+          "arguments": {
+            "origin_stop_id": 1162,
+            "destination_stop_id": 9006,
+            "limit": 1
+          }
+        },
+        {
+          "answer": "From Richmond to Glen Waverley:\n1) Glen Waverley: estimated 10:01 AEDT (scheduled 10:01 AEDT), platform 6."
+        }
+      ]
+    },
+    "destination_count_followup": {
+      "1": [
+        {
+          "tool": "search_stations",
+          "arguments": {
+            "query": "Richmond"
+          }
+        },
+        {
+          "tool": "search_stations",
+          "arguments": {
+            "query": "Blackburn"
+          }
+        },
+        {
+          "tool": "get_departures_to_destination",
+          "arguments": {
+            "origin_stop_id": 1162,
+            "destination_stop_id": 9002,
+            "limit": 1
+          }
+        },
+        {
+          "answer": "From Richmond to Blackburn, a confirmed option within the inspected search:\n1. **Ringwood** — Estimated departure: 2026-11-28 09:58:30 AEDT; scheduled departure: 2026-11-28 09:58:00 AEDT. Platform 9."
+        }
+      ],
+      "2": [
+        {
+          "tool": "search_stations",
+          "arguments": {
+            "query": "Richmond"
+          }
+        },
+        {
+          "tool": "search_stations",
+          "arguments": {
+            "query": "Blackburn"
+          }
+        },
+        {
+          "tool": "get_departures_to_destination",
+          "arguments": {
+            "origin_stop_id": 1162,
+            "destination_stop_id": 9002,
+            "limit": 2
+          }
+        },
+        {
+          "answer": "From Richmond to Blackburn, confirmed matches in the bounded search:\n| Destination | Estimated | Scheduled | Platform |\n| --- | --- | --- | --- |\n| Ringwood | 10:00 AEDT | 09:59 AEDT | 8 |\n| Ringwood | No real-time estimate available | 10:04 AEDT | 11 |\nThe first service is about 1 minute late (estimated)."
+        }
+      ]
+    },
+    "return_to_general_departures": {
+      "1": [
+        {
+          "tool": "search_stations",
+          "arguments": {
+            "query": "Richmond"
+          }
+        },
+        {
+          "tool": "search_stations",
+          "arguments": {
+            "query": "Blackburn"
+          }
+        },
+        {
+          "tool": "get_departures_to_destination",
+          "arguments": {
+            "origin_stop_id": 1162,
+            "destination_stop_id": 9002,
+            "limit": 1
+          }
+        },
+        {
+          "answer": "From Richmond to Blackburn, a confirmed option within the inspected search:\n1. **Ringwood** — Estimated departure: 2026-11-28 09:58:30 AEDT; scheduled departure: 2026-11-28 09:58:00 AEDT. Platform 9."
+        }
+      ],
+      "2": [
+        {
+          "tool": "search_stations",
+          "arguments": {
+            "query": "Richmond"
+          }
+        },
+        {
+          "tool": "get_departures_with_disruptions",
+          "arguments": {
+            "stop_id": 1162,
+            "limit": 3
+          }
+        },
+        {
+          "answer": "From Richmond, general departures:\n1. Ringwood: estimated 10:00:30 AEDT (scheduled 10:00 AEDT), platform 8.\n2. Glen Waverley: estimated 10:02 AEDT (scheduled 10:02 AEDT), platform 7.\n3. Ringwood: estimated 10:07 AEDT (scheduled 10:05 AEDT), platform 10, about 2 minutes late (estimated)."
+        }
+      ],
+      "3": [
+        {
+          "tool": "search_stations",
+          "arguments": {
+            "query": "Richmond"
+          }
+        },
+        {
+          "tool": "get_departures_with_disruptions",
+          "arguments": {
+            "stop_id": 1162,
+            "limit": 2
+          }
+        },
+        {
+          "answer": "From Richmond, general departures:\n- Ringwood: estimated 10:02 AEDT (scheduled 10:01 AEDT), platform 4, about 1 minute late (estimated).\n- Glen Waverley: estimated 10:03 AEDT (scheduled 10:03 AEDT), platform 8; this estimate matches the schedule, without guaranteeing operation."
+        }
+      ]
+    },
+    "partial_destination_verification": {
+      "1": [
+        {
+          "tool": "search_stations",
+          "arguments": {
+            "query": "Richmond"
+          }
+        },
+        {
+          "tool": "search_stations",
+          "arguments": {
+            "query": "Blackburn"
+          }
+        },
+        {
+          "tool": "get_departures_to_destination",
+          "arguments": {
+            "origin_stop_id": 1162,
+            "destination_stop_id": 9002,
+            "limit": 1
+          }
+        },
+        {
+          "answer": "From Richmond to Blackburn, a confirmed option within the bounded search:\n1. Ringwood: estimated 10:03 AEDT (scheduled 10:02 AEDT), platform 10, about 1 minute late (estimated).\nAn earlier candidate could not be verified. This is not guaranteed to be the globally next matching train; unknown verification does not establish a non-match."
+        }
+      ]
+    }
+  }
+}

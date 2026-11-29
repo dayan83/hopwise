@@ -1,0 +1,458 @@
+{
+  "scenario_id": "richmond_destination_changed",
+  "synthetic": true,
+  "as_of_utc": "2026-11-27T22:56:00Z",
+  "notes": "Synthetic timetable. Richmond ID 1162 is known; all other station, route and run identities are synthetic. Pattern array order is deliberately reversed; sequence numbers are nonconsecutive.",
+  "responses": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v3/search/Richmond",
+        "query": {
+          "route_types": "0",
+          "include_outlets": "false",
+          "match_stop_by_suburb": "false",
+          "match_route_by_suburb": "false"
+        }
+      },
+      "response": {
+        "status_code": 200,
+        "body": {
+          "stops": [
+            {
+              "stop_id": 1162,
+              "stop_name": "Richmond",
+              "stop_suburb": "Richmond",
+              "route_type": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v3/search/Glen Waverley",
+        "query": {
+          "route_types": "0",
+          "include_outlets": "false",
+          "match_stop_by_suburb": "false",
+          "match_route_by_suburb": "false"
+        }
+      },
+      "response": {
+        "status_code": 200,
+        "body": {
+          "stops": [
+            {
+              "stop_id": 9006,
+              "stop_name": "Glen Waverley",
+              "stop_suburb": "Glen Waverley",
+              "route_type": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v3/departures/route_type/0/stop/1162",
+        "query": {
+          "max_results": "20",
+          "expand": [
+            "5",
+            "2",
+            "3"
+          ]
+        }
+      },
+      "response": {
+        "status_code": 200,
+        "body": {
+          "departures": [
+            {
+              "stop_id": 1162,
+              "route_id": 2101,
+              "direction_id": 4101,
+              "run_ref": "dest-eval-R1-A",
+              "scheduled_departure_utc": "2026-11-27T22:59:00Z",
+              "estimated_departure_utc": "2026-11-27T22:59:30Z",
+              "platform_number": "8",
+              "disruption_ids": []
+            },
+            {
+              "stop_id": 1162,
+              "route_id": 2102,
+              "direction_id": 4102,
+              "run_ref": "dest-eval-R1-B",
+              "scheduled_departure_utc": "2026-11-27T23:01:00Z",
+              "estimated_departure_utc": "2026-11-27T23:01:00Z",
+              "platform_number": "6",
+              "disruption_ids": []
+            },
+            {
+              "stop_id": 1162,
+              "route_id": 2101,
+              "direction_id": 4101,
+              "run_ref": "dest-eval-R1-C",
+              "scheduled_departure_utc": "2026-11-27T23:05:00Z",
+              "estimated_departure_utc": "2026-11-27T23:07:00Z",
+              "platform_number": "11",
+              "disruption_ids": []
+            }
+          ],
+          "runs": {
+            "dest-eval-R1-A": {
+              "run_ref": "dest-eval-R1-A",
+              "route_id": 2101,
+              "route_type": 0,
+              "direction_id": 4101,
+              "final_stop_id": 9005,
+              "destination_name": "Ringwood"
+            },
+            "dest-eval-R1-B": {
+              "run_ref": "dest-eval-R1-B",
+              "route_id": 2102,
+              "route_type": 0,
+              "direction_id": 4102,
+              "final_stop_id": 9006,
+              "destination_name": "Glen Waverley"
+            },
+            "dest-eval-R1-C": {
+              "run_ref": "dest-eval-R1-C",
+              "route_id": 2101,
+              "route_type": 0,
+              "direction_id": 4101,
+              "final_stop_id": 9005,
+              "destination_name": "Ringwood"
+            }
+          },
+          "routes": {
+            "2101": {
+              "route_id": 2101,
+              "route_name": "Lilydale"
+            },
+            "2102": {
+              "route_id": 2102,
+              "route_name": "Glen Waverley"
+            }
+          },
+          "disruptions": {}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v3/pattern/run/dest-eval-R1-A/route_type/0",
+        "query": {
+          "date_utc": "2026-11-27T22:59:00+00:00",
+          "expand": [
+            "1",
+            "3"
+          ],
+          "include_skipped_stops": "true",
+          "include_geopath": "false",
+          "include_advertised_interchange": "false"
+        }
+      },
+      "response": {
+        "status_code": 200,
+        "body": {
+          "departures": [
+            {
+              "stop_id": 9005,
+              "route_id": 2101,
+              "direction_id": 4101,
+              "run_ref": "dest-eval-R1-A",
+              "scheduled_departure_utc": "2026-11-27T23:34:00+00:00",
+              "estimated_departure_utc": null,
+              "platform_number": "8",
+              "disruption_ids": [],
+              "departure_sequence": 210,
+              "skipped_stops": []
+            },
+            {
+              "stop_id": 9002,
+              "route_id": 2101,
+              "direction_id": 4101,
+              "run_ref": "dest-eval-R1-A",
+              "scheduled_departure_utc": "2026-11-27T23:24:00+00:00",
+              "estimated_departure_utc": null,
+              "platform_number": "8",
+              "disruption_ids": [],
+              "departure_sequence": 130,
+              "skipped_stops": []
+            },
+            {
+              "stop_id": 9003,
+              "route_id": 2101,
+              "direction_id": 4101,
+              "run_ref": "dest-eval-R1-A",
+              "scheduled_departure_utc": "2026-11-27T23:06:00+00:00",
+              "estimated_departure_utc": null,
+              "platform_number": "8",
+              "disruption_ids": [],
+              "departure_sequence": 70,
+              "skipped_stops": []
+            },
+            {
+              "stop_id": 1162,
+              "route_id": 2101,
+              "direction_id": 4101,
+              "run_ref": "dest-eval-R1-A",
+              "scheduled_departure_utc": "2026-11-27T22:59:00+00:00",
+              "estimated_departure_utc": null,
+              "platform_number": "8",
+              "disruption_ids": [],
+              "departure_sequence": 20,
+              "skipped_stops": []
+            }
+          ],
+          "stops": {
+            "1162": {
+              "stop_id": 1162,
+              "stop_name": "Richmond",
+              "stop_suburb": "Richmond",
+              "route_type": 0
+            },
+            "9003": {
+              "stop_id": 9003,
+              "stop_name": "Burnley",
+              "stop_suburb": "Burnley",
+              "route_type": 0
+            },
+            "9002": {
+              "stop_id": 9002,
+              "stop_name": "Blackburn",
+              "stop_suburb": "Blackburn",
+              "route_type": 0
+            },
+            "9005": {
+              "stop_id": 9005,
+              "stop_name": "Ringwood",
+              "stop_suburb": "Ringwood",
+              "route_type": 0
+            }
+          },
+          "runs": {
+            "dest-eval-R1-A": {
+              "run_ref": "dest-eval-R1-A",
+              "route_id": 2101,
+              "route_type": 0,
+              "direction_id": 4101,
+              "final_stop_id": 9005,
+              "destination_name": "Ringwood"
+            }
+          },
+          "status": {
+            "health": 1
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v3/pattern/run/dest-eval-R1-B/route_type/0",
+        "query": {
+          "date_utc": "2026-11-27T23:01:00+00:00",
+          "expand": [
+            "1",
+            "3"
+          ],
+          "include_skipped_stops": "true",
+          "include_geopath": "false",
+          "include_advertised_interchange": "false"
+        }
+      },
+      "response": {
+        "status_code": 200,
+        "body": {
+          "departures": [
+            {
+              "stop_id": 9006,
+              "route_id": 2102,
+              "direction_id": 4102,
+              "run_ref": "dest-eval-R1-B",
+              "scheduled_departure_utc": "2026-11-27T23:36:00+00:00",
+              "estimated_departure_utc": null,
+              "platform_number": "6",
+              "disruption_ids": [],
+              "departure_sequence": 210,
+              "skipped_stops": []
+            },
+            {
+              "stop_id": 9003,
+              "route_id": 2102,
+              "direction_id": 4102,
+              "run_ref": "dest-eval-R1-B",
+              "scheduled_departure_utc": "2026-11-27T23:08:00+00:00",
+              "estimated_departure_utc": null,
+              "platform_number": "6",
+              "disruption_ids": [],
+              "departure_sequence": 70,
+              "skipped_stops": []
+            },
+            {
+              "stop_id": 1162,
+              "route_id": 2102,
+              "direction_id": 4102,
+              "run_ref": "dest-eval-R1-B",
+              "scheduled_departure_utc": "2026-11-27T23:01:00+00:00",
+              "estimated_departure_utc": null,
+              "platform_number": "6",
+              "disruption_ids": [],
+              "departure_sequence": 20,
+              "skipped_stops": []
+            }
+          ],
+          "stops": {
+            "1162": {
+              "stop_id": 1162,
+              "stop_name": "Richmond",
+              "stop_suburb": "Richmond",
+              "route_type": 0
+            },
+            "9003": {
+              "stop_id": 9003,
+              "stop_name": "Burnley",
+              "stop_suburb": "Burnley",
+              "route_type": 0
+            },
+            "9006": {
+              "stop_id": 9006,
+              "stop_name": "Glen Waverley",
+              "stop_suburb": "Glen Waverley",
+              "route_type": 0
+            }
+          },
+          "runs": {
+            "dest-eval-R1-B": {
+              "run_ref": "dest-eval-R1-B",
+              "route_id": 2102,
+              "route_type": 0,
+              "direction_id": 4102,
+              "final_stop_id": 9006,
+              "destination_name": "Glen Waverley"
+            }
+          },
+          "status": {
+            "health": 1
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v3/pattern/run/dest-eval-R1-C/route_type/0",
+        "query": {
+          "date_utc": "2026-11-27T23:05:00+00:00",
+          "expand": [
+            "1",
+            "3"
+          ],
+          "include_skipped_stops": "true",
+          "include_geopath": "false",
+          "include_advertised_interchange": "false"
+        }
+      },
+      "response": {
+        "status_code": 200,
+        "body": {
+          "departures": [
+            {
+              "stop_id": 9005,
+              "route_id": 2101,
+              "direction_id": 4101,
+              "run_ref": "dest-eval-R1-C",
+              "scheduled_departure_utc": "2026-11-27T23:40:00+00:00",
+              "estimated_departure_utc": null,
+              "platform_number": "11",
+              "disruption_ids": [],
+              "departure_sequence": 210,
+              "skipped_stops": []
+            },
+            {
+              "stop_id": 9002,
+              "route_id": 2101,
+              "direction_id": 4101,
+              "run_ref": "dest-eval-R1-C",
+              "scheduled_departure_utc": "2026-11-27T23:30:00+00:00",
+              "estimated_departure_utc": null,
+              "platform_number": "11",
+              "disruption_ids": [],
+              "departure_sequence": 130,
+              "skipped_stops": []
+            },
+            {
+              "stop_id": 9003,
+              "route_id": 2101,
+              "direction_id": 4101,
+              "run_ref": "dest-eval-R1-C",
+              "scheduled_departure_utc": "2026-11-27T23:12:00+00:00",
+              "estimated_departure_utc": null,
+              "platform_number": "11",
+              "disruption_ids": [],
+              "departure_sequence": 70,
+              "skipped_stops": []
+            },
+            {
+              "stop_id": 1162,
+              "route_id": 2101,
+              "direction_id": 4101,
+              "run_ref": "dest-eval-R1-C",
+              "scheduled_departure_utc": "2026-11-27T23:05:00+00:00",
+              "estimated_departure_utc": null,
+              "platform_number": "11",
+              "disruption_ids": [],
+              "departure_sequence": 20,
+              "skipped_stops": []
+            }
+          ],
+          "stops": {
+            "1162": {
+              "stop_id": 1162,
+              "stop_name": "Richmond",
+              "stop_suburb": "Richmond",
+              "route_type": 0
+            },
+            "9003": {
+              "stop_id": 9003,
+              "stop_name": "Burnley",
+              "stop_suburb": "Burnley",
+              "route_type": 0
+            },
+            "9002": {
+              "stop_id": 9002,
+              "stop_name": "Blackburn",
+              "stop_suburb": "Blackburn",
+              "route_type": 0
+            },
+            "9005": {
+              "stop_id": 9005,
+              "stop_name": "Ringwood",
+              "stop_suburb": "Ringwood",
+              "route_type": 0
+            }
+          },
+          "runs": {
+            "dest-eval-R1-C": {
+              "run_ref": "dest-eval-R1-C",
+              "route_id": 2101,
+              "route_type": 0,
+              "direction_id": 4101,
+              "final_stop_id": 9005,
+              "destination_name": "Ringwood"
+            }
+          },
+          "status": {
+            "health": 1
+          }
+        }
+      }
+    }
+  ]
+}

@@ -20,7 +20,12 @@ QUESTION = "What are the next trains from Richmond, including any estimated dela
 ANSWER = "Glen Waverley: scheduled 09:58:00 AEDT, estimated 09:58:30 AEDT. Estimated 30 seconds late relative to the schedule."
 CASES = json.loads(run.DATASET_PATH.read_text(encoding="utf-8"))["cases"]
 CASE_COUNT = len(CASES)
-MODEL_REQUEST_COUNT = sum(len(case["expected_calls"]) + 1 for case in CASES)
+def model_request_count(case):
+    # Ambiguous station searches now stop deterministically before another LLM call.
+    return len(case["expected_calls"]) + (case["case_id"] != "ambiguous_rich_station")
+
+
+MODEL_REQUEST_COUNT = sum(model_request_count(case) for case in CASES)
 
 
 def response(index, *, name=None, arguments=None, text=ANSWER, usage=True):
@@ -68,7 +73,7 @@ def all_case_responses(*, fixture_miss_first=False, skip_case=None, usage=True):
             if fixture_miss_first and index == 0 and call["name"] == "get_departures_with_disruptions":
                 arguments["limit"] = 1
             script.append(response(len(script) + 1, name=call["name"], arguments=json.dumps(arguments), usage=usage))
-        if not (fixture_miss_first and index == 0):
+        if not (fixture_miss_first and index == 0) and case["case_id"] != "ambiguous_rich_station":
             # Retain the observed baseline wording; the runner must not correct it.
             script.append(response(len(script) + 1, text="Live data for " + case["case_id"], usage=usage))
     return script
@@ -310,14 +315,17 @@ def test_all_dataset_cases_are_isolated_and_saved_under_one_run_id(tmp_path):
         result = json.loads((run_dir / entry["result_file"]).read_text(encoding="utf-8"))
         assert result["run_id"] == summary["run_id"]
         assert result["question"] == case["question"]
-        assert result["final_answer"] == "Live data for " + case["case_id"]
+        if case["case_id"] == "ambiguous_rich_station":
+            assert result["final_answer"] == "Which station do you mean: Richmond (Richmond); East Richmond (Cremorne); West Richmond (Richmond)? Please give the station name."
+        else:
+            assert result["final_answer"] == "Live data for " + case["case_id"]
         assert result["model_responses"][0]["request_index"] == 1
         assert result["execution_trace"]["tool_calls"][0]["sequence"] == 1
         fixture = json.loads((run.DATASET_PATH.parent / case["fixture"]).read_text(encoding="utf-8"))
         assert result["fixture_coverage"]["match_counts"] == [1] * len(fixture["responses"])
         assert result["fixture_coverage"]["unused_requests"] == []
         assert client.requests[offset]["input"] == [{"role": "user", "content": case["question"]}]
-        offset += len(case["expected_calls"]) + 1
+        offset += model_request_count(case)
         if len(case["expected_calls"]) == 2:
             tool_result = result["execution_trace"]["tool_calls"][1]["result"]
             if "expected_error_code" in case["expected_calls"][1]:

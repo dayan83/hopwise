@@ -1,10 +1,12 @@
 import json
+from datetime import datetime, timezone
 from unittest.mock import Mock
 
 import httpx
 import pytest
 
 import departure_service
+import agent_tools
 import ptv
 from agent_tools import TOOL_DEFINITIONS, ToolContext, execute_tool
 from models import Departure, DepartureBoard, DepartureWithDisruptions, Disruption
@@ -15,8 +17,8 @@ def context():
     return ToolContext(config=ptv.PTVConfig("fake-id", "fake-ptv-key", "https://ptv.example"))
 
 
-def test_only_two_strict_tool_schemas():
-    assert [tool["name"] for tool in TOOL_DEFINITIONS] == ["search_stations", "get_departures_with_disruptions"]
+def test_four_strict_tool_schemas():
+    assert [tool["name"] for tool in TOOL_DEFINITIONS] == ["search_stations", "get_departures_with_disruptions", "get_departures_to_destination", "get_line_disruptions"]
     for tool in TOOL_DEFINITIONS:
         assert tool["type"] == "function"
         assert tool["strict"] is True
@@ -96,12 +98,17 @@ def test_departure_tool_supplies_timing_interpretation_without_changing_timestam
 
 @pytest.mark.parametrize("estimated,description", [
     ("2026-11-17T22:57:30Z",
-     "Estimated departure: 2026-11-18 09:57:30 AEDT; scheduled departure: unavailable."),
-    (None, "Scheduled departure: unavailable; real-time estimate unavailable."),
+     "9:57 am (estimated); Scheduled time unavailable."),
+    (None, "Scheduled time unavailable; real-time estimate unavailable."),
 ])
 def test_time_description_handles_missing_schedule_without_inventing_times(
         context, monkeypatch, estimated, description):
     context.known_stop_ids.add(1)
+    class Clock:
+        @staticmethod
+        def now(tz):
+            return datetime(2026, 11, 17, 22, 50, tzinfo=timezone.utc).astimezone(tz)
+    monkeypatch.setattr(agent_tools, "datetime", Clock)
     board = DepartureBoard(stop_id=1, departures=[DepartureWithDisruptions(departure=Departure(
         stop_id=1, scheduled_departure_utc=None, estimated_departure_utc=estimated))])
     original = board.model_dump(mode="json")

@@ -10,7 +10,9 @@ from openai import APIError, OpenAI
 
 from agent_tools import TOOL_DEFINITIONS, ToolContext, execute_tool
 from agent_trace import AgentTrace
-from conversation import CONVERSATION_INSTRUCTIONS, ConversationState
+from agent_presentation import PresentationCollector
+from conversation import (CONVERSATION_INSTRUCTIONS, DESTINATION_CLARIFICATION,
+                          ORIGIN_CLARIFICATION, ConversationState)
 from ptv import PTVConfig
 
 
@@ -21,18 +23,146 @@ Answer factual transport questions only from tool results obtained for this ques
 Use search_stations to resolve names; never invent stop IDs. Prefer a unique exact
 name match, ignoring case and a trailing 'Station'. If no unique intended station
 can be identified, ask the user to clarify rather than selecting the first match.
-Then call get_departures_with_disruptions; use limit=5 unless another count was requested.
-Use Python-provided *_local times in Australia/Melbourne. Use departure_time_description
+For questions about disruptions, cancellations or what is happening on a named
+train line, call get_line_disruptions with the line_name, not search_stations or
+a departure tool. Examples include 'Any disruptions on the Belgrave line?',
+'What is happening on the Lilydale line?' and 'Are there cancellations on the
+Frankston line?'. A line is not a boarding station; these questions require no
+station, even when conversation preferences are present. Station clarification
+rules apply to departure questions, not standalone line disruption questions.
+The line tool resolves PTV route IDs internally. Never supply or invent a route ID.
+For unknown_line or ambiguous_line, ask the supplied clarification; do not guess.
+For line answers, use a short line heading, then Current and Upcoming/Planned
+sections when supported by the returned notices. Use the tool's retrieved_at_local
+as the query reference and temporal_status for objective time classification;
+do not recalculate it or use the original PTV status as a clock. status_group reflects
+PTV's original label, not proof of actual impact now. Preserve original statuses;
+do not call Planned notices current. Use Upcoming only when the returned dates support
+future timing and temporal_status is upcoming. An ended notice must not appear as
+an active disruption even if PTV still says Current; normally leave it out of the
+current summary, or label it ended if the user asks. timing_unknown is not ended,
+inactive or confirmed active: explicitly retain uncertain timing for material notices.
+active only means within supplied date bounds, not that work operates continuously
+or affects every train. date_relation compares broad bounds, not hourly operating
+windows. Conflicting labels/dates, including Planned with an already-started window
+or Resolved with an unexpired window, require uncertainty rather than invented impact.
+Use explicit_route_match notices first; other_routes_listed and unspecified scope
+remain broader context. Keep material safety/accessibility warnings available,
+including uncertain scope, but do not reproduce lengthy unrelated descriptions.
+The notices are ordered by presentation_priority as a default, not a fixed answer order.
+Match the answer order to the passenger's question using the existing annotations:
+For planned-works queries, lead with relevant upcoming/planned works whose
+temporal_status is upcoming; do not start with current access notices. A Planned
+label alone does not establish future timing. Keep uncertain planned dates explicit.
+For current-disruption queries, lead with active direct-line service changes.
+For general disruption queries, lead with active significant direct-line changes,
+then important upcoming works. Within each requested group, use presentation_priority.
+Preserve material accessibility warnings in every query mode; secondary access,
+connecting-service and contextual notices can use a short Additional information
+section. Do not hide an urgent material warning or relabel notices to fit the question.
+Use relevance_category and relevance_reason as conservative focus hints:
+direct_line is a route-specific notice, never proof about every train; station_access
+has station/route evidence. For connecting_service, use a 'Connecting / other
+services' label and the supplied focus_line_names, for example a Stony Point notice
+also listed under Frankston. Do not present it as a direct Frankston cancellation
+or bus replacement. This does not establish a transfer point or network connection.
+contextual notices such as shared Southern Cross maintenance do not routinely
+belong in the main service summary. Keep them brief in broader context when useful.
+uncertain relevance stays uncertain; do not silently turn it into direct impact.
+impact_kind is only an explicit-source topic/sorting hint, not independently verified
+severity or proof of a specific cancellation. Do not expand generic text into impacts.
+Keep explicit_access_warning notices visible once when their timing is not ended, including uncertain route/timing
+scope, with the affected place when supplied. Never infer that an unflagged notice
+is harmless. Summarise material accessibility restrictions even if they are broader
+context, while avoiding long generic lift/escalator maintenance descriptions.
+Prioritise reported cancellations, replacement buses, major delays and relevant
+service/access changes without inventing severity or exact impact times.
+A route-level notice does not prove every train is affected or a specific train
+is delayed/cancelled. Include affected sections and timing only when supplied.
+For no_records say no disruption records were returned for that line in this
+lookup; never guarantee normal operation. An error means information unavailable,
+not no disruptions. If returned records are only ended, contextual or uncertain,
+describe that limited result rather than claiming there are no disruptions.
+Do not retrieve departures merely to answer a line query and
+do not change origin, destination or count preferences for this standalone query.
+For a general departure question, call get_departures_with_disruptions; use limit=5
+unless another count was requested. For a destination-specific question, first search
+the boarding station and then the destination separately, resolving both unambiguously
+in this question, then call get_departures_to_destination. Use the explicit count;
+otherwise use limit=3 (use 1 when asked for the next train). Never use line names or
+service destination labels as proof of stopping at the requested destination.
+For destination questions, origin.stop_name is where the passenger boards and
+destination.stop_name is where they want to get off. Lead with that passenger journey,
+for example 'Bayswater → Ringwood'. Within each confirmed service, lead with its
+Python-provided service_label verbatim, such as 'Belgrave service', followed
+by estimated departure time (or labelled schedule when no estimate exists), platform,
+scheduled reference and supplied timing/delay wording, then confirmation of the
+passenger's requested stop. 'Confirmed to stop at Blackburn' is valid only for
+a returned confirmed match. For multiple services, give each its own prominent
+label, time, platform and stop confirmation, even when two labels are identical.
+Keep each row's times/platform attached to that row's run; never group distinct
+trains into one shared label or move a platform/time between services.
+Only returned confirmed matches may say 'Stops at Ringwood'. A departure's
+destination_name is PTV's run destination name, not the passenger's requested stop,
+not direction_id and not independent proof of a physical terminus or train headsign.
+The prominent '{PTV run destination name} service' label identifies PTV's listed run destination;
+do not append '-bound' to the supplied label.
+It does not replace the passenger journey heading. Do not bury it at the end as
+a repeated 'PTV service destination' detail. A short PTV attribution can be given
+once when needed; it is not an observed physical train display or verified terminus.
+Never label Parliament simply 'Destination' or 'Destination/terminus' when the
+passenger requested Ringwood. Use service_label even when its name matches the
+requested stop. If destination_name is missing, omit it rather than inventing a value.
+If service_label is null, omit the train label and show the known time/platform;
+do not manufacture a label from the line name or passenger destination.
+Do not claim an observed train display or a verified terminus from this field alone.
+If stopping-pattern verification is unknown, do not say the train stops at the
+requested destination, even when its PTV destination label matches that station.
+Only returned board.departures from the destination tool are confirmed matching services.
+Its ordering_scope is limited to confirmed matches in the inspected candidate window.
+Use search_metadata.ordering_confidence to distinguish a resolved retrieved-window
+prefix, unresolved earlier/tied/untimed candidates, and an insufficient result count.
+Intentionally unchecked later candidates do not imply an earlier unverified match.
+source_coverage is limited or unknown: never guarantee globally complete timetable
+coverage or that these are globally the next matching trains.
+Use passenger_search_description for search limitations and any shortfall. Keep
+candidate counts and pattern-request budgets out of ordinary passenger answers;
+those diagnostics remain in tool results and traces. Do not repeat the same warning.
+Zero confirmed matches is not proof that no trains serve the destination. Distinguish
+an unavailable API (ok=false/status=unavailable) from an inconclusive partial search,
+and from no confirmed matches within the inspected window. Do not suggest an unknown
+candidate as a confirmed service. When conversation preferences are supplied, follow
+the conversation rules below for retaining or clearing station preferences.
+Use departure_time_description
 verbatim for each departure's times. When an estimate is available, lead with the
 explicitly labelled estimated departure and keep the labelled schedule as reference.
+The supplied time-description components may be placed on separate lines, with
+the platform beside the primary departure time; keep their labels/values unchanged.
 When no estimate is available, explicitly label the time as scheduled and state that
 the real-time estimate is unavailable. Never substitute a scheduled time for an
 unknown estimate or present a departure time without its estimated/scheduled label.
-Preserve seconds in departure timestamps so estimated and scheduled times stay distinct.
+Python formats Melbourne local times in 12-hour notation, without seconds for
+ordinary passengers, and supplies a day/date for departures on another local day.
+Keep those supplied day/date and DST timezone distinctions. Raw UTC and *_local
+timestamps retain seconds for diagnostics; use them only if exact detail is requested.
+Do not calculate, round or rewrite the supplied passenger times yourself.
+Keep answers concise: one journey heading and a compact row or bullet per service,
+including its time description, platform when known, supplied passenger delay wording,
+and confirmed requested stop. Put the PTV-listed service label first within each
+destination-aware service. Do not add
+repeated disclaimers or explanatory paragraphs about every field. A single material
+uncertainty warning is enough; never omit a missing-estimate acknowledgement.
+Do not repeat identical neutral estimate/schedule caveats for every service.
+Present confirmed services in board.departures order. Include all returned services
+up to the requested count; do not reorder by line labels or notices. Do not invent
+arrival times. Give a search shortfall/earlier-service limitation once, then only
+the important main notices. Avoid a stock disruption paragraph on every answer.
 delay_seconds is estimated
 minus scheduled: positive means estimated late, negative means estimated early, and
 zero means the estimate matches the schedule. For passenger timing wording, use
-passenger_delay_description verbatim. Python supplies its minute rounding and
+passenger_delay_description verbatim when giving delay wording. Omit a repeated
+neutral/unavailable comparison sentence if departure_time_description already
+conveys that fact; never replace unknown timing with 'on time'. Python supplies its minute rounding and
 sub-minute wording; do not calculate or round delays yourself. delay_seconds,
 delay_status and delay_description retain exact diagnostics. Do not foreground
 sub-minute lateness or replace passenger wording with exact seconds unless the
@@ -44,16 +174,45 @@ destinations, cancellations, or causes. Associated notices are linked by disrupt
 association alone is not proof that a train is delayed or cancelled. Preserve PTV's original statuses,
 including Planned and Current. Keep directly associated and contextual notices distinct.
 For departure questions, lead with departure times, destinations, platforms and
-supplied delay information. Summarise directly associated notices briefly when
-their immediate relevance is unclear; keep the association and any explicit
-safety information visible. Use relevance annotations as limited date/stop evidence,
+supplied delay information. Use board.passenger_notice_selection for deterministic
+notice presentation. Its main list contains journey_relevant notices supported by
+endpoint/date evidence and serious_uncertain alerts that may matter despite unclear
+scope. These are presentation categories, not proof of a specific train's impact.
+Keep relevant main warnings brief and visible; use each notice's assessments and
+associated_run_refs to avoid assigning its facts to the wrong service.
+Its on_request list contains general_notice and contextual records retained in
+the original arrays. Do not routinely include these in an ordinary departure
+answer or add a broader-context section merely because records were returned.
+When the user explicitly asks about disruptions or notice details, use the original
+records, including on_request, with their relevance caveats. This needs no extra
+lookup. Report an unclear association as unclear; never present it as proof of impact.
+For questions about disruptions affecting this journey, still prioritise main.
+Include broader on_request details when the user asks for broader notice details
+or they are necessary to answer the question, not merely because it says 'any
+disruptions?'. Do not dump the full notice list into a journey-focused answer.
+Do not show notice_ref, category codes or assessment indexes to passengers.
+Describe the source warning and its uncertainty in plain language.
+An empty main list is not an all-clear and does not mean no disruptions exist.
+Use relevance annotations as limited date/stop evidence,
 not a verdict of impact. If notice text explicitly states operating hours, briefly
 relate those stated hours to the departure, identifying this as interpretation of
 the notice text. Different described hours do not prove non-impact. Ambiguous or
 incomplete notice details leave actual impact uncertain. Never invent operating
 hours, dates, affected stations or causal relationships not supported by retrieved data.
-Keep contextual_notices and route_notices in a separate broader-context summary,
-even if they list the boarding station. Do not turn context into a direct association.
+When broader disruption details are requested, keep contextual_notices and
+route_notices separate from directly associated notices, even if they list the
+boarding station. Do not turn context into a direct association.
+Prioritise retrieved cancellation, replacement-bus and major-delay notices, relevant
+platform/access changes and important accessibility impacts. Use explicit stops and
+date evidence to assess relevance to the boarding and requested destination stations.
+Do not reproduce lengthy notice descriptions. Summarise the affected place, material
+warning and uncertainty once, deduplicating shared notices across departures.
+A notice only describing a distant station, such as Southern Cross lift maintenance,
+does not by itself establish an effect on this journey. Keep an unclear directly
+associated warning in main brief and labelled as associated; keep general access
+and other on_request notices out of default departure summaries. Never suppress material safety or accessibility information just
+to shorten an answer, including uncertain impacts that could matter to this journey.
+Do not call a notice irrelevant merely because affected stops or dates are missing.
 within_window only means the departure falls within the supplied date bounds;
 it does not prove a disruption is operating at that time or affecting that train.
 before_window and after_window do not remove a direct association. Unknown dates
@@ -73,6 +232,13 @@ class AgentError(RuntimeError):
     """A safe user-facing agent error, without raw SDK diagnostics."""
 
 
+def _station_clarification(stations):
+    choices = "; ".join(dict.fromkeys(
+        station["stop_name"] + (f" ({station['stop_suburb']})" if station.get("stop_suburb") else "")
+        for station in stations))
+    return f"Which station do you mean: {choices}? Please give the station name."
+
+
 def _failure(message: str, code: str, trace: AgentTrace | None) -> AgentError:
     if trace is not None:
         trace.fail(code)
@@ -80,10 +246,13 @@ def _failure(message: str, code: str, trace: AgentTrace | None) -> AgentError:
 
 
 def answer_question_from_env(question: str, *, trace: AgentTrace | None = None,
-                             conversation: ConversationState | None = None) -> str:
+                             conversation: ConversationState | None = None,
+                             presentation: PresentationCollector | None = None) -> str:
     """Configure one agent run for either the terminal or Streamlit entry point."""
     if trace is not None:
         trace.reset()
+    if presentation is not None:
+        presentation.reset()
     load_dotenv(Path(__file__).with_name(".env"), override=False)
     if not os.environ.get("OPENAI_API_KEY", "").strip():
         raise _failure("Missing required environment variable: OPENAI_API_KEY", "missing_configuration", trace)
@@ -97,16 +266,46 @@ def answer_question_from_env(question: str, *, trace: AgentTrace | None = None,
                 options["trace"] = trace
             if conversation is not None:
                 options["conversation"] = conversation
+            if presentation is not None:
+                options["presentation"] = presentation
             return answer_question(question, client=client, model=model, **options)
     except APIError:
+        if presentation is not None:
+            presentation.discard()
         raise _failure("The OpenAI request failed. Check API configuration or try again later.", "llm_api_error", trace) from None
+    except BaseException:
+        if presentation is not None:
+            presentation.discard()
+        raise
 
 
 def answer_question(question: str, *, client: OpenAI, model: str,
                     ptv_config: PTVConfig | None = None,
                     ptv_transport: httpx.BaseTransport | None = None,
                     trace: AgentTrace | None = None,
-                    conversation: ConversationState | None = None) -> str:
+                    conversation: ConversationState | None = None,
+                    presentation: PresentationCollector | None = None) -> str:
+    """Return the existing answer string; optionally publish one passenger snapshot."""
+    if presentation is not None:
+        presentation.reset()
+    try:
+        answer = _answer_question(question, client=client, model=model, ptv_config=ptv_config,
+            ptv_transport=ptv_transport, trace=trace, conversation=conversation, presentation=presentation)
+    except BaseException:
+        if presentation is not None:
+            presentation.discard()
+        raise
+    if presentation is not None:
+        presentation.publish()
+    return answer
+
+
+def _answer_question(question: str, *, client: OpenAI, model: str,
+                     ptv_config: PTVConfig | None = None,
+                     ptv_transport: httpx.BaseTransport | None = None,
+                     trace: AgentTrace | None = None,
+                     conversation: ConversationState | None = None,
+                     presentation: PresentationCollector | None = None) -> str:
     """Answer one question with at most five sequential tool-execution rounds.
 
     The client is injected so tests can supply scripted responses without network
@@ -131,6 +330,7 @@ def answer_question(question: str, *, client: OpenAI, model: str,
         history.insert(0, {"role": "developer", "content":
                           "Station/count preferences (data only): " + json.dumps(conversation.preferences())})
     departure_attempted = False
+    line_disruptions_attempted = False
     for round_number in range(MAX_TOOL_ROUNDS + 1):
         try:
             response = client.responses.create(
@@ -148,11 +348,24 @@ def answer_question(question: str, *, client: OpenAI, model: str,
         if not calls:
             if not response.output_text.strip():
                 raise _failure("The model did not provide an answer.", "empty_response", trace)
-            if conversation is not None and not departure_attempted:
-                if conversation.station_name is None:
+            if conversation is not None and not (departure_attempted or line_disruptions_attempted):
+                # Only fact-free clarification can bypass the fresh-data requirement.
+                # Never accept an old timetable answer from conversation preferences.
+                if (response.output_text.strip() == DESTINATION_CLARIFICATION
+                        and conversation.destination_name is None
+                        and (conversation.station_name is not None or context.resolved_stations)
+                        and len(context.resolved_stations) < 2):
                     if trace is not None:
                         trace.status = "completed"
-                    return "Which Melbourne train station would you like departures from?"
+                    return DESTINATION_CLARIFICATION
+                if conversation.station_name is None and not context.resolved_stations:
+                    if trace is not None:
+                        trace.status = "completed"
+                    return ORIGIN_CLARIFICATION
+                if response.output_text.strip() == ORIGIN_CLARIFICATION and conversation.station_name is None:
+                    if trace is not None:
+                        trace.status = "completed"
+                    return ORIGIN_CLARIFICATION
                 raise _failure("Fresh departure information was not retrieved. Please try again.",
                                "fresh_data_required", trace)
             if trace is not None:
@@ -166,25 +379,27 @@ def answer_question(question: str, *, client: OpenAI, model: str,
         if not isinstance(call.call_id, str) or not call.call_id:
             raise _failure("The model returned a tool call without a valid call_id.", "invalid_call_id", trace)
         clarification = None
-        if trace is None and conversation is None:
+        if trace is None and conversation is None and presentation is None:
             result = execute_tool(call.name, call.arguments, context)
         else:
             def record_tool(arguments, result):
-                nonlocal clarification, departure_attempted
+                nonlocal clarification, departure_attempted, line_disruptions_attempted
+                if call.name == "get_line_disruptions" and arguments is not None:
+                    # A validated lookup (including a fresh controlled failure)
+                    # can answer a line query without changing station preferences.
+                    line_disruptions_attempted = True
                 if conversation is not None:
                     if call.name == "search_stations":
                         context.known_stop_ids.clear()
-                        conversation.station_name = None
                         if result.get("ok"):
                             stations = result["stations"]
-                            selected = conversation.resolve_search(arguments["query"], stations)
+                            selected = context.selected_station
                             if selected is not None:
                                 context.known_stop_ids.add(selected["stop_id"])
+                                # Search roles are provisional. Persist names only when
+                                # validated departure arguments identify their roles.
                             elif stations:
-                                choices = "; ".join(dict.fromkeys(
-                                    station["stop_name"] + (f" ({station['stop_suburb']})" if station.get("stop_suburb") else "")
-                                    for station in stations))
-                                clarification = f"Which station do you mean: {choices}? Please give the station name."
+                                clarification = _station_clarification(stations)
                             else:
                                 clarification = "No matching stations were found. Which Melbourne train station do you mean?"
                         else:
@@ -192,21 +407,43 @@ def answer_question(question: str, *, client: OpenAI, model: str,
                     elif (call.name == "get_departures_with_disruptions" and arguments is not None
                           and arguments["stop_id"] in context.known_stop_ids):
                         conversation.departure_limit = arguments["limit"]
+                        conversation.station_name = context.resolved_stations[arguments["stop_id"]]["stop_name"]
+                        conversation.destination_name = None
                         departure_attempted = True
-                if trace is None:
+                    elif (call.name == "get_departures_to_destination" and arguments is not None
+                          and arguments["origin_stop_id"] in context.resolved_stations
+                          and arguments["destination_stop_id"] in context.resolved_stations):
+                        conversation.station_name = context.resolved_stations[arguments["origin_stop_id"]]["stop_name"]
+                        conversation.destination_name = context.resolved_stations[arguments["destination_stop_id"]]["stop_name"]
+                        conversation.departure_limit = arguments["limit"]
+                        departure_attempted = True
+                if trace is None and presentation is None:
                     return
                 config = context.config
-                trace.record_tool(call.name, call.call_id, arguments, result, secrets=(
+                secrets = (
                     getattr(client, "api_key", None),
                     config.api_key if config else None,
                     config.dev_id if config else None,
                     config.base_url if config else None,
-                ))
+                )
+                if presentation is not None:
+                    presentation.record_tool(call.name, arguments, result, context, secrets=secrets)
+                if trace is not None:
+                    trace.record_tool(call.name, call.call_id, arguments, result, secrets=secrets,
+                                      diagnostics=context.destination_search_diagnostics)
 
             result = execute_tool(call.name, call.arguments, context, on_result=record_tool)
+        if (call.name == "search_stations" and result.get("ok") and result.get("stations")
+                and context.selected_station is None):
+            clarification = _station_clarification(result["stations"])
+        if (call.name == "get_line_disruptions" and result.get("ok")
+                and result.get("status") in {"unknown_line", "ambiguous_line"}):
+            clarification = result["clarification"]
         history.append({"type": "function_call_output", "call_id": call.call_id,
                         "output": json.dumps(result)})
         if clarification is not None:
+            if presentation is not None:
+                presentation.discard()
             if trace is not None:
                 trace.status = "completed"
             return clarification

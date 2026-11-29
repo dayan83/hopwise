@@ -92,7 +92,8 @@ def _source_checks(case, calls):
                 if call.get("tool_name") == "search_stations" and call.get("ok") is True
                 and isinstance(call.get("result", {}).get("stations"), list)]
     boards = [(i, call["result"]["board"]) for i, call in enumerate(calls)
-              if call.get("tool_name") == "get_departures_with_disruptions" and call.get("ok") is True
+              if call.get("tool_name") in {"get_departures_with_disruptions", "get_departures_to_destination"}
+              and call.get("ok") is True
               and isinstance(call.get("result", {}).get("board"), dict)]
     search_index, search = searches[-1] if searches else (None, {})
     board_index, board = boards[-1] if boards else (None, {})
@@ -117,6 +118,10 @@ def _source_checks(case, calls):
         "route_notice_ids": sorted({notice["disruption_id"] for values in board.get("route_notices", {}).values() for notice in values}) if boards else _MISSING,
         "unresolved_disruption_ids": sorted({item for entry in entries for item in entry.get("unresolved_disruption_ids", [])}) if boards else _MISSING,
     }
+    # Additive destination-tool facts; historical general-tool expectations are unchanged.
+    tool_result = calls[board_index]["result"] if board_index is not None else {}
+    observed.update({key: tool_result.get(key, _MISSING) for key in
+                     ("origin", "destination", "search_metadata", "status", "reason", "ordering_scope")})
     checks = []
     for key, expected in case["expected_facts"].items():
         if key == "outcome":  # Natural-language outcome remains a review criterion.
@@ -141,7 +146,10 @@ def _source_checks(case, calls):
         else:
             if key not in observed:
                 raise ValueError("Unsupported golden source-fact field.")
-            checks.append(_check(key, expected, observed[key], search_path if key == "station_match_count" else board_path))
+            if key in {"origin", "destination", "search_metadata"}:
+                checks.extend(_leaves(key, expected, observed[key], f"execution_trace.tool_calls[{board_index}].result.{key}"))
+            else:
+                checks.append(_check(key, expected, observed[key], search_path if key == "station_match_count" else board_path))
     return checks
 
 

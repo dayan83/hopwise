@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import logging
+import math
 import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -13,7 +14,7 @@ import httpx
 from dotenv import load_dotenv
 from pydantic import ValidationError
 
-from models import Departure, DeparturesResponse, Disruption, PatternRun, PatternStop, StoppingPattern
+from models import Departure, DeparturesResponse, Disruption, PatternRun, PatternStop, StoppingPattern, TrainRoute
 
 
 @dataclass(frozen=True)
@@ -61,9 +62,38 @@ class PTVRequestError(RuntimeError):
     """A request failed; messages intentionally omit authenticated URLs."""
 
 
+class PTVTimeoutError(PTVRequestError):
+    """A sanitized HTTP timeout; callers can distinguish a local time limit."""
+
+
 def get_route_types(config: PTVConfig | None = None, *,
                     transport: httpx.BaseTransport | None = None) -> dict:
     return _get_json("/v3/route_types", config, transport=transport)
+
+
+def get_train_routes(config: PTVConfig | None = None, *,
+                     transport: httpx.BaseTransport | None = None) -> list[TrainRoute]:
+    """Fetch the metropolitan train catalogue; route IDs always come from PTV."""
+    payload = _get_json("/v3/routes", config, params={"route_types": "0"}, transport=transport)
+    if (not isinstance(payload, dict) or not isinstance(payload.get("routes"), list)
+            or isinstance(payload.get("status"), dict) and payload["status"].get("health") == 0):
+        raise PTVRequestError("PTV returned unavailable or invalid route information")
+    routes = {}
+    try:
+        for record in payload["routes"]:
+            if not isinstance(record, dict) or type(record.get("route_type")) is not int:
+                raise ValueError
+            if record["route_type"] != 0:
+                continue
+            route = TrainRoute.model_validate(record)
+            if not route.route_name.strip():
+                raise ValueError
+            if route.route_id in routes and routes[route.route_id] != route:
+                raise ValueError
+            routes[route.route_id] = route
+    except (ValidationError, ValueError):
+        raise PTVRequestError("PTV returned invalid metropolitan train route data") from None
+    return list(routes.values())
 
 
 def search_stations(name: str, config: PTVConfig | None = None, *,
@@ -117,10 +147,17 @@ def get_departures(stop_id: int, route_type: int = 0, max_results: int = 5, *,
 
 def get_departures_response(stop_id: int, route_type: int = 0, max_results: int = 5, *,
                             config: PTVConfig | None = None,
-                            transport: httpx.BaseTransport | None = None) -> DeparturesResponse:
-    """Preserve departures, service names and expanded notices from one request."""
+                            transport: httpx.BaseTransport | None = None,
+                            record_selector=None) -> DeparturesResponse:
+    """Preserve departures, service names and expanded notices from one request.
+
+    An optional destination-only selector receives the full raw departure list
+    and returns validated records before name/notice enrichment. Ordinary callers
+    retain the original provider-order prefix and strict response validation.
+    """
     payload = _get_departures_payload(stop_id, route_type, max_results, config=config,
-                                      transport=transport, expand_departure_details=True)
+                                      transport=transport, expand_departure_details=True,
+                                      validate_prefix=record_selector is None)
     routes = _expanded_lookup(payload.get("routes"), "route_id")
     runs = _expanded_lookup(payload.get("runs"), "run_ref")
     expanded = payload.get("disruptions")
@@ -130,7 +167,12 @@ def get_departures_response(stop_id: int, route_type: int = 0, max_results: int 
         raise PTVRequestError("PTV returned invalid expanded disruptions")
     try:
         departures = []
-        for record in payload["departures"][:max_results]:
+        # Ordinary callers retain provider-order slicing and strict validation.
+        # The destination service can inspect the same full buffer before this
+        # lossy boundary. Selection never changes the HTTP request parameters.
+        records = (payload["departures"][:max_results] if record_selector is None else
+                   [row.model_dump() for row in record_selector(payload["departures"])])
+        for record in records:
             data = dict(record)
             route = routes.get(str(data.get("route_id")), {})
             run = runs.get(str(data.get("run_ref")), {})
@@ -155,7 +197,8 @@ def get_departures_response(stop_id: int, route_type: int = 0, max_results: int 
             elif key_id is not None and data["disruption_id"] != key_id:
                 raise PTVRequestError("PTV returned mismatched expanded disruption IDs")
             notices.append(Disruption.model_validate(_parse_disruption(data)))
-        return DeparturesResponse(departures=departures, disruptions=notices)
+        return DeparturesResponse(departures=departures, disruptions=notices,
+                                  source_departure_count=len(payload["departures"]))
     except ValidationError:
         pass
     # Model errors may contain API input; expose only a safe summary.
@@ -180,7 +223,8 @@ def _expanded_lookup(records, identifier: str) -> dict[str, dict]:
 
 def get_stopping_pattern(run_ref: str, route_type: int = 0, *, date_utc: datetime | None = None,
                          config: PTVConfig | None = None,
-                         transport: httpx.BaseTransport | None = None) -> StoppingPattern:
+                         transport: httpx.BaseTransport | None = None,
+                         timeout_seconds: float | None = None) -> StoppingPattern:
     """Fetch a whole run's pattern, including explicit skipped-stop information.
 
     run_ref comes from departures, not the deprecated numeric run_id. No stop_id
@@ -192,6 +236,9 @@ def get_stopping_pattern(run_ref: str, route_type: int = 0, *, date_utc: datetim
         raise ValueError("run_ref must be a nonempty run reference without surrounding whitespace or control characters")
     if type(route_type) is not int or route_type < 0:
         raise ValueError("route_type must be a nonnegative integer")
+    if timeout_seconds is not None and (type(timeout_seconds) not in (int, float)
+            or not math.isfinite(timeout_seconds) or not 0 < timeout_seconds <= 10):
+        raise ValueError("Pattern timeout must be positive and no more than 10 seconds")
     params: dict[str, str | list[str]] = {
         "expand": ["1", "3"],  # Stop and Run; no geometry or interchange expansion.
         "include_skipped_stops": "true", "include_geopath": "false",
@@ -203,7 +250,8 @@ def get_stopping_pattern(run_ref: str, route_type: int = 0, *, date_utc: datetim
         date_utc = date_utc.astimezone(timezone.utc)
         params["date_utc"] = date_utc.isoformat()
     payload = _get_json(f"/v3/pattern/run/{quote(run_ref, safe='')}/route_type/{route_type}",
-                        config, params=params, transport=transport)
+                        config, params=params, transport=transport,
+                        **({"timeout_seconds": timeout_seconds} if timeout_seconds is not None else {}))
     try:
         if not isinstance(payload, dict):
             raise ValueError
@@ -248,7 +296,8 @@ def get_stopping_pattern(run_ref: str, route_type: int = 0, *, date_utc: datetim
 def _get_departures_payload(stop_id: int, route_type: int, max_results: int, *,
                             config: PTVConfig | None = None,
                             transport: httpx.BaseTransport | None = None,
-                            expand_departure_details: bool = False) -> dict:
+                            expand_departure_details: bool = False,
+                            validate_prefix: bool = True) -> dict:
     for name, value, minimum in (("stop_id", stop_id, 1),
                                  ("route_type", route_type, 0),
                                  ("max_results", max_results, 1)):
@@ -264,18 +313,22 @@ def _get_departures_payload(stop_id: int, route_type: int, max_results: int, *,
     )
     if not isinstance(payload, dict) or not isinstance(payload.get("departures"), list):
         raise PTVRequestError("PTV returned an invalid departures response")
-    for departure in payload["departures"][:max_results]:
-        if not isinstance(departure, dict):
-            raise PTVRequestError("PTV returned an invalid departures response")
+    if validate_prefix:
+        for departure in payload["departures"][:max_results]:
+            if not isinstance(departure, dict):
+                raise PTVRequestError("PTV returned an invalid departures response")
     return payload
 
 
 def get_disruptions_for_route(route_id: int, *, config: PTVConfig | None = None,
-                              transport: httpx.BaseTransport | None = None) -> list[dict]:
+                              transport: httpx.BaseTransport | None = None,
+                              strict_response: bool = False) -> list[dict]:
     """Return metro_train and general notices from the route-scoped endpoint.
 
     Preserve PTV statuses without inferring activity. Dates are aware UTC
     datetimes or None. General notices retain their broader grouping context.
+    strict_response rejects omitted data/offline responses for line-wide queries;
+    the existing optional-group contract remains the default for other callers.
     """
     if isinstance(route_id, bool) or not isinstance(route_id, int) or route_id < 0:
         raise ValueError("route_id must be a nonnegative integer")
@@ -283,6 +336,11 @@ def get_disruptions_for_route(route_id: int, *, config: PTVConfig | None = None,
     if not isinstance(payload, dict):
         raise PTVRequestError("PTV returned an invalid disruptions response")
     groups = payload.get("disruptions")
+    # Existing callers retain their optional-group contract. Line-wide queries
+    # must distinguish an omitted/unavailable payload from an explicit empty one.
+    if strict_response and (groups is None or isinstance(payload.get("status"), dict)
+                            and payload["status"].get("health") == 0):
+        raise PTVRequestError("PTV returned incomplete or unavailable disruption information")
     if groups is None:
         return []
     if not isinstance(groups, dict):
@@ -360,7 +418,7 @@ def _parse_disruption_datetime(value) -> datetime | None:
 
 def _get_json(path: str, config: PTVConfig | None = None, *,
               params: dict[str, str | list[str]] | None = None,
-              transport: httpx.BaseTransport | None = None) -> dict:
+              transport: httpx.BaseTransport | None = None, timeout_seconds: float = 10.0) -> dict:
     config = config or PTVConfig.from_env()
     # httpx logs full URLs at INFO; httpcore debug logs may include request data.
     loggers = [logging.getLogger(name) for name in ("httpx", "httpcore")]
@@ -373,15 +431,19 @@ def _get_json(path: str, config: PTVConfig | None = None, *,
     core_previous = [logger.disabled for logger in core_loggers]
     for logger in core_loggers:
         logger.disabled = True
+    error_type = PTVRequestError
     try:
         with httpx.Client(base_url=config.base_url,
                           auth=PTVAuth(config.dev_id, config.api_key),
-                          timeout=10.0, transport=transport) as client:
+                          timeout=timeout_seconds, transport=transport) as client:
             response = client.get(path, params=params)
             response.raise_for_status()
             return response.json()
     except httpx.HTTPStatusError as exc:
         message = f"PTV request failed (HTTP {exc.response.status_code})"
+    except httpx.TimeoutException:
+        message = "PTV request failed due to a network error"
+        error_type = PTVTimeoutError
     except httpx.HTTPError:
         message = "PTV request failed due to a network error"
     except ValueError:
@@ -392,4 +454,4 @@ def _get_json(path: str, config: PTVConfig | None = None, *,
         for logger, disabled in zip(core_loggers, core_previous):
             logger.disabled = disabled
     # Raise outside the handler so even traceback context contains no signed URL.
-    raise PTVRequestError(message)
+    raise error_type(message)

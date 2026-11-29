@@ -15,16 +15,21 @@ logic also works without an LLM.
 
 ## Current status
 
-**Local project snapshot: 25 November 2026.**
+**Local project snapshot: 29 November 2026.**
 
 | Area | Evidence |
 | --- | --- |
-| Automated verification | **703 offline tests passed** in the latest local full-suite run |
+| Automated verification | **1,498 offline tests passed** in the latest local full-suite run, including compact Streamlit departure cards, per-turn snapshots, notice relevance and destination-search regressions |
 | Agent evaluation | **14 single-turn golden cases**, dataset **v0.3.0**, with a fully reviewed real-LLM baseline |
-| Conversation continuity | Station/count follow-ups implemented, tested offline and manually checked through tool executions |
+| Conversation continuity | Origin/destination/count follow-ups tested offline and manually verified in Streamlit |
 | Multi-turn evaluation | Five scripted offline scenarios covering eight turns, including reset and session-isolation checks |
-| Destination-query service | Bounded candidate/pattern retrieval, deterministic stop verification and explicit unknown outcomes in Python; agent/UI integration remains a future increment |
-| Latest passenger presentation | Deterministic minute rounding implemented; exact timing diagnostics retained; newer model-run review pending |
+| Destination evaluation | Suite v0.1.0: six scenarios and eleven turns; saved Terra answers pass offline rescore after checker corrections; original reports retained |
+| Destination search | Full-buffer chronological preselection; 20 candidates and 10 pattern requests by default; opt-in conditional extension to 15 with latency safeguards |
+| Streamlit diagnostics | Opt-in, session-local sanitized trace capture; latest five requests can be downloaded as JSON |
+| Destination-aware agent tool | Origin/destination queries and follow-ups use fresh station searches and a bounded Python service |
+| Train-line disruptions | 19B live validation completed; query-time windows and conservative notice-focus hints preserve uncertainty |
+| Latest passenger presentation | 20A adds deterministic main/additional notice selection and ten scripted answer-quality cases; real-model wording review remains pending |
+| Structured departure display | Per-turn immutable snapshots power native Answer/Train details tabs; compact cards show service counts, readable timing details and their original check timestamp; Answer remains the default |
 
 This is a working local prototype. The single-turn benchmark does not establish
 multi-turn answer quality or production readiness.
@@ -34,11 +39,15 @@ multi-turn answer quality or production readiness.
 - Searches metropolitan Melbourne train stations and preserves ambiguous matches.
 - Shows upcoming departures, destinations, platforms and Melbourne local times.
 - Keeps scheduled times and real-time estimates distinct, including missing estimates.
+- Identifies destination-aware services with their PTV-listed run label while separately confirming the passenger's requested stop.
 - Uses deterministic minute-based passenger wording while retaining exact delay diagnostics.
 - Links disruption notices using PTV's explicit `disruption_ids`, keeping broader route context separate.
 - Explains notice relevance conservatively, distinguishing stated operating hours from confirmed impact on a train.
-- Answers natural-language questions through two validated, allowlisted tools.
-- Supports session-scoped station/count follow-ups with fresh retrieval each turn.
+- Keeps relevant warnings prominent while retaining broader station/access notices for explicit detail requests.
+- Answers general departures, destination journeys and named train-line disruption questions through four validated, allowlisted tools.
+- Resolves line names against PTV's train-route catalogue; line disruption queries require no boarding station and preserve journey preferences.
+- Separates notice time windows from PTV status, prioritizes line-specific service information and retains accessibility/contextual records with uncertainty.
+- Supports session-scoped origin/destination/count follow-ups with fresh retrieval each turn.
 - Provides optional sanitized execution traces and a fourteen-case evaluation dataset.
 
 **Stack:** Python 3.11 | uv | HTTPX | Pydantic | OpenAI Responses API | Streamlit | pytest
@@ -49,9 +58,11 @@ The LLM selects tools and writes the answer. Python validates arguments,
 calculates signed estimate-versus-schedule differences and matches disruption IDs.
 The same API client and service layer support the UI, CLI, agent and evaluations.
 
-The only tools are `search_stations(query)` and
-`get_departures_with_disruptions(stop_id, limit)`. Stop IDs must come from a search
-in the current turn; result limits are validated from 1 to 10. The orchestration
+The tools are `search_stations(query)`,
+`get_departures_with_disruptions(stop_id, limit)` and
+`get_departures_to_destination(origin_stop_id, destination_stop_id, limit)`.
+Both destination-query IDs must come from unambiguous searches in the current
+turn; result limits are validated from 1 to 10. The orchestration
 allows at most five sequential tool-call rounds and returns controlled errors.
 
 ```mermaid
@@ -65,9 +76,10 @@ flowchart LR
     Client --> PTV["PTV Timetable API V3"]
 ```
 
-Streamlit remembers only the active station name and last departure count for
-follow-ups. Each turn validates the station again before using a stop ID and
-retrieves fresh departures. Previous answers and transport records are not fed
+Streamlit remembers only the origin name, optional destination name and last departure
+count for follow-ups. Each turn searches the required stations again before using
+their stop IDs and retrieves fresh departures and stopping patterns as needed.
+Previous answers and transport records are not fed
 back as current evidence. No LangChain or multi-agent framework is required.
 
 ## Quick start
@@ -115,10 +127,18 @@ On macOS/Linux, use `cp .env.example .env`.
 | `PTV_BASE_URL` | `https://timetableapi.ptv.vic.gov.au` |
 | `OPENAI_API_KEY` | AI assistant and real-LLM evaluations only |
 | `OPENAI_MODEL` | A model available to your account that supports Responses function calling |
+| `HOPWISE_DESTINATION_PATTERN_POLICY` | Optional: `fixed10` (default) or `conditional15`; chosen by the server, not the model |
+| `HOPWISE_DESTINATION_EXTENSION_SECONDS` | Optional: `5` by default, range `0.1`–`10`; elapsed-search window for starting extra pattern requests |
 
 The station/departure interface needs only PTV configuration. The AI assistant
 also needs OpenAI configuration. Existing environment variables take precedence
 over `.env`. Credentials stay in local configuration; `.env` is Git-ignored.
+
+Conditional verification is disabled by default. Its elapsed window gates only
+requests beyond the first ten; it is not an end-to-end deadline. See the
+[policy and rollback guide](docs/architecture.md#opt-in-conditional-pattern-policy-19c9)
+before enabling it in a local session. No production setting is enabled by tests
+or benchmarks.
 
 ### Run the Streamlit app
 
@@ -126,12 +146,36 @@ over `.env`. Credentials stay in local configuration; `.env` is Git-ignored.
 uv run streamlit run streamlit_app.py
 ```
 
-Search for a station, select a match and view its departure board. Linked notices
-expand for detail. Use **Refresh departures** for a new PTV request, or ask a
-question in the **Hopwise AI Assistant** section. Follow with **"What about just
-the next two?"** or **"And from Flinders Street instead?"** without repeating the
-original question. **New conversation** clears chat and conversation preferences;
-the separate manual station/departure controls retain their own state.
+Type a question into the welcome screen's chat input. Two small text examples
+offer ideas without submitting requests. After the first answer, the input moves
+to the bottom of the page for follow-up questions.
+Follow with **"What about just the next two?"** or **"And from Flinders Street
+instead?"** without repeating the original question. **New conversation** clears
+chat and conversation preferences without submitting another question.
+
+Departure answers also offer a **Train details** tab with compact structured cards.
+The **Answer** tab remains selected by default and shows the unchanged conversational
+answer. Time and platform share a row, with readable supporting details below.
+The header counts displayed services. Cards preserve scheduled/estimated
+distinctions, verified destination stops, search limitations and important selected
+notices. Each board is labelled
+with its original check timestamp: older messages are snapshots, not automatically
+refreshed departure data. Clarifications and errors keep their ordinary text display.
+
+For a deliberate live diagnostic capture, open **Developer diagnostics** in the
+sidebar and enable **Capture agent diagnostics** before submitting a question.
+Choose its captured chat turn and click **Download sanitized trace**. Keep the
+visible answer available for comparison: arbitrary question/answer text is omitted
+from exports for privacy. The latest five captures stay only in that session;
+turning capture off or choosing **New conversation** clears them. Toggling,
+selecting and downloading do not request new train or LLM data. See the
+[capture contract and limitations](docs/architecture.md#opt-in-streamlit-diagnostic-downloads-19c5).
+
+The passenger screen is chat-only. Station search, departures and disruptions
+remain reusable backend services and are exercised through the assistant. A
+future structured line/origin/destination selector is documented in the
+[architecture guide](docs/architecture.md#future-structured-journey-selector);
+it is not implemented in this increment.
 
 For example:
 
@@ -141,8 +185,15 @@ For example:
 | 2 | What about just the next two? | Validate Richmond again and request up to two fresh departures |
 | 3 | And from Flinders Street instead? | Resolve Flinders Street, keeping the count of two, and fetch fresh departures |
 
-Only station/count preferences persist. Ambiguous searches request clarification,
-and previous departure records are never used as current results. This is basic
+For destination queries, "When is the next train from Richmond to Blackburn?"
+followed by "What about from Flinders Street instead?" retains Blackburn. "Just
+the next two" then retains both stations and changes the count. A fresh general
+question such as "What are the next trains from Richmond?" clears the destination
+filter after a validated general departure request.
+
+Only origin/destination/count preferences persist. Ambiguous searches request
+clarification and preserve the last validated preferences without retrieving a
+guessed station's departures. Previous departure records are never current results. This is basic
 continuity, not full conversation-history memory.
 
 Python supplies deterministic passenger wording: 129 seconds becomes **"About 2 minutes
@@ -151,6 +202,13 @@ Differences of at least a minute round to the nearest whole minute, with half-mi
 rounded up in magnitude. Smaller late differences receive neutral wording without
 an on-time guarantee. Exact seconds remain available in diagnostic traces; scheduled
 and estimated timestamps stay separately labelled.
+
+Ordinary answers use compact Melbourne times such as **1:19 pm (estimated);
+Scheduled 1:18 pm**. Other local days include a weekday/date; repeated autumn
+times include AEDT/AEST. Missing estimates are explicitly unavailable. Precise
+timestamps stay in tool results and traces. The passenger's requested stop is
+kept separate from PTV's run destination label, and unknown stopping patterns
+remain uncertain. Partial searches receive a short warning instead of API counters.
 
 ### Ask from the terminal
 
@@ -179,6 +237,11 @@ instruction in a notice, and directly associated versus contextual notices.
 | --- | --- | --- | --- |
 | `uv run --offline --frozen pytest -q` | Scripted | Mocked/fixture-backed | Verify implementation offline |
 | `uv run --offline --frozen python -m evals.multiturn --all` | Scripted | Fixed fixtures | Check five conversation scenarios and per-turn retrieval |
+| `uv run --offline --frozen python -m evals.multiturn --suite destination --all` | Scripted | Fixed fixtures | Check six destination scenarios across eleven turns, including refreshed answer facts |
+| `uv run --offline --frozen python -m benchmarks.destination --all` | None | Synthetic fixtures | Measure destination coverage, request counts and uncertainty under controlled virtual latency |
+| `uv run --offline --frozen python -m benchmarks.pattern_budgets` | None | Synthetic fixtures | Compare fixed and conditional request ceilings without changing production limits |
+| `uv run --offline --frozen python -m evals.answer_quality` | None | Synthetic fixtures | Check passenger facts, notice selection, uncertainty and scripted answer presentation |
+| `uv run --frozen python -m evals.multiturn --suite destination --all --real-llm` | Real, explicit opt-in | Fixed fixtures | Evaluate destination follow-ups; manual review required |
 | `uv run python -m evals.multiturn --real-llm --all` | Real, explicit opt-in | Fixed fixtures | Evaluate follow-ups and refreshed answer facts; manual review required |
 | `uv run python -m evals.run --all` | Real | Fixed fixtures | Observe model behaviour reproducibly |
 | `uv run python -m evals.checks --run-dir evals/results/<run_id>` | None | Saved records | Score objective checks and aggregate manual labels |
@@ -227,13 +290,18 @@ Provenance: reviewed run `20261124T053840Z_6e246e64de05`; newer passenger-wordin
 | [ptv.py](ptv.py) | Environment configuration, HMAC-SHA1 authentication and PTV requests |
 | [models.py](models.py) | Validated departure, disruption and board models |
 | [departure_service.py](departure_service.py) | ID-based matching, delay interpretation and relevance annotations |
-| [departure_presentation.py](departure_presentation.py) | Passenger delay wording with documented minute rounding |
+| [departure_presentation.py](departure_presentation.py) | Passenger time, delay and bounded-search wording |
 | [stopping_pattern_service.py](stopping_pattern_service.py) | Run stopping-pattern evidence with served / not served / unknown destination decisions |
 | [destination_service.py](destination_service.py) | Bounded destination-aware departures with upcoming-time checks, pattern reuse and uncertainty metadata |
+| [candidate_selection.py](candidate_selection.py) | Destination-only full-buffer inspection, duplicate/conflict checks and stable chronological preselection |
+| [line_disruption_service.py](line_disruption_service.py) | Resolve PTV train-line names and retain route-level notice status, scope and date evidence |
+| [line_disruption_relevance.py](line_disruption_relevance.py) | Conservative notice focus/topic hints and time-aware presentation ordering |
 | [agent_tools.py](agent_tools.py) | Strict tool schemas, validation and service adapters |
 | [agent.py](agent.py) | Bounded Responses API tool-calling loop |
+| [agent_presentation.py](agent_presentation.py) | Optional, typed departure snapshots published only after a successful agent turn |
+| [streamlit_cards.py](streamlit_cards.py) | Render saved per-message departure snapshots without fetching data or parsing agent answers |
 | [agent_trace.py](agent_trace.py) | Optional sanitized execution snapshots |
-| [conversation.py](conversation.py) | Caller-owned station/count preferences and fresh-turn instructions |
+| [conversation.py](conversation.py) | Caller-owned origin/destination/count preferences and fresh-turn instructions |
 | [streamlit_app.py](streamlit_app.py) / [ask_hopwise.py](ask_hopwise.py) | UI and terminal entry points |
 | [evals/](evals/) | Golden dataset, fixtures, transport, runner and offline checks |
 | [tests/](tests/) | Offline unit, integration and UI tests |
@@ -250,7 +318,10 @@ disruption coverage.
 
 Stopping-pattern verification and bounded destination-aware departure retrieval
 are available in the Python service layer.
-Destination-specific questions are not yet connected to the agent or UI.
+Destination-specific questions now use an agent tool, including through the
+existing chat entry point, with session-scoped origin/destination preferences.
+No dedicated destination UI has been added. Destination queries and continuity
+are tested offline; their real-model answer quality has not yet been evaluated.
 
 For a manual live PTV contract check, run `uv run python smoke_stopping_pattern.py --live`
 with the existing PTV `.env` configuration. This requires explicit opt-in and

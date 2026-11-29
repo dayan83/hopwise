@@ -240,7 +240,11 @@ def test_all_existing_scenarios_through_real_ptv_and_service_interfaces(case):
                 if key not in {"associated_run_refs", "described_scope", "immediate_passenger_impact"}:
                     assert notice[key] == value
     else:
-        assert context.known_stop_ids == {station["stop_id"] for station in results[0]["stations"]}
+        if case["expected_facts"].get("outcome") == "clarification_required":
+            assert context.known_stop_ids == set()
+            assert context.resolved_stations == {}
+        else:
+            assert context.known_stop_ids == {station["stop_id"] for station in results[0]["stations"]}
         assert case["expected_facts"]["departure_data_retrieved"] is False
     fixture.assert_all_used()
     assert fixture.match_counts == (1,) * len(fixture.match_counts)
@@ -259,11 +263,11 @@ def test_ambiguous_search_has_no_unique_match_or_departure_fixture():
     assert case["expected_facts"]["outcome"] == "clarification_required"
     assert case["prohibited_calls"] == ["get_departures_with_disruptions"]
     fixture.assert_all_used()
-    # A future model that arbitrarily chooses even a known stop must fail closed.
-    with pytest.raises(FixtureMiss, match="fixture_miss"):
-        execute_tool("get_departures_with_disruptions", '{"stop_id":1101,"limit":5}', context)
-    assert fixture.match_counts == (1,)
-    assert fixture.miss_count == 1
+    # Ambiguous alternatives are now rejected before any HTTP request, rather
+    # than waiting for the fixture transport to reject an arbitrary selection.
+    rejected = execute_tool("get_departures_with_disruptions", '{"stop_id":1101,"limit":5}', context)
+    assert rejected["error"]["code"] == "unverified_stop_id"
+    assert fixture.match_counts == (1,) and fixture.miss_count == 0
 
 
 def test_explicit_three_fixture_rejects_default_five_limit():

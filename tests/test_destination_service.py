@@ -67,7 +67,10 @@ def test_mixed_results_preserve_disruptions_timing_and_explicit_unknowns():
         "pattern_requests": 4, "patterns_fetched": 3, "pattern_cache_hits": 0, "pattern_budget_skips": 0,
         "confirmed_matches": 2, "confirmed_non_matches": 1, "unknown_verifications": 1,
         "past_excluded": 0, "duplicates_excluded": 0, "matches_returned": 2,
-        "candidate_limit_reached": False, "pattern_request_limit_reached": False, "search_limit_reached": False}
+        "candidate_limit_reached": False, "pattern_request_limit_reached": False, "search_limit_reached": False,
+        "patterns_verified": 3, "intentionally_unchecked": 0, "matches_lost_to_freshness": 0,
+        "freshness_restarts": 0, "ordering_confidence": "insufficient_matches", "source_coverage": "unknown",
+        "algorithm_version": "chronological_prefix_v1", "outside_selection_unknowns": 0}
     first, second = result.matches
     assert first.departure.estimated_departure_utc is None and first.time_source == "scheduled"
     assert first.delay_seconds is None and first.delay_status == "unknown"
@@ -97,13 +100,15 @@ def test_one_run_matching_or_confirmed_nonmatching(run, status, reason):
     assert len(result.matches) == (1 if status == "served" else 0)
 
 
-def test_only_requested_number_of_matches_returned_but_all_outcomes_remain_visible():
+def test_requested_prefix_returned_and_later_candidate_explicitly_unchecked():
     data = fixture()
     select(data, A, C)
     result, _ = execute(data, limit=1)
     assert [row.departure.run_ref for row in result.matches] == [C]
-    assert result.metadata.confirmed_matches == 2 and result.metadata.matches_returned == 1
+    assert result.metadata.confirmed_matches == result.metadata.matches_returned == 1
     assert len(result.candidates) == 2
+    assert result.candidates[1].verification.reason == "prefix_not_checked"
+    assert result.metadata.pattern_requests == 1
 
 
 def test_names_never_create_a_destination_match():
@@ -172,7 +177,8 @@ def test_more_requested_matches_than_candidate_window_finds_is_explicit():
     assert result.metadata.candidate_limit_reached and result.metadata.search_limit_reached
     assert result.reason == "fewer_confirmed_matches_within_search"
     assert len(result.matches) == 1
-    assert transport.match_counts[4:] == (0, 0)
+    assert [row.departure.run_ref for row in result.matches] == [C]
+    assert transport.match_counts[4:] == (1, 0)  # Chronological C replaces the old raw-prefix A.
 
 
 @pytest.mark.parametrize("budget", [0, 1, 2])
@@ -229,8 +235,8 @@ def test_past_best_time_is_excluded_without_pattern_lookup(scheduled, estimated)
     change_a_time(data, scheduled, estimated)
     result, transport = execute(data)
     assert result.matches == [] and result.reason == "no_upcoming_candidates"
-    assert result.metadata.past_excluded == 1 and result.metadata.pattern_requests == 0
-    assert result.candidates[0].exclusion_reason == "past_departure"
+    assert result.diagnostics.preselection.past_excluded == 1 and result.metadata.pattern_requests == 0
+    assert result.candidates == []
     assert sum(transport.match_counts[2:]) == 0
 
 
@@ -239,7 +245,9 @@ def test_departure_that_becomes_past_during_retrieval_is_not_returned():
     select(data, A)
     times = iter([datetime(2026, 11, 25, 6, 1, 59, tzinfo=timezone.utc),
                   datetime(2026, 11, 25, 6, 8, tzinfo=timezone.utc)])
-    result, _ = execute(data, clock=lambda: next(times))
+    # New checks may observe the same final clock more than once.
+    final_time = datetime(2026, 11, 25, 6, 8, tzinfo=timezone.utc)
+    result, _ = execute(data, clock=lambda: next(times, final_time))
     assert result.matches == [] and result.metadata.past_excluded == 1
     assert result.candidates[0].verification.status == "served"  # Membership remains true, eligibility changed.
     assert result.candidates[0].upcoming_status == "past"
@@ -258,8 +266,8 @@ def test_identical_duplicate_runs_reuse_pattern_without_inventing_extra_trains()
     source(data)["departures"] *= 2
     result, transport = execute(data, max_pattern_requests=1)
     assert len(result.matches) == 1 and result.metadata.confirmed_matches == 1
-    assert result.metadata.duplicates_excluded == 1 and result.metadata.candidates_examined == 2
-    assert result.metadata.pattern_requests == result.metadata.pattern_cache_hits == 1
+    assert result.diagnostics.preselection.duplicate_excluded == 1 and result.metadata.candidates_examined == 1
+    assert result.metadata.pattern_requests == 1 and result.metadata.pattern_cache_hits == 0
     assert transport.match_counts[2] == 1
     assert result.metadata.pattern_budget_skips == 0
 
@@ -269,7 +277,7 @@ def test_failed_patterns_are_cached_within_the_request_without_retries():
     select(data, D)
     source(data)["departures"] *= 2
     result, transport = execute(data)
-    assert result.metadata.pattern_requests == result.metadata.pattern_cache_hits == 1
+    assert result.metadata.pattern_requests == 1 and result.metadata.pattern_cache_hits == 0
     assert result.metadata.patterns_fetched == 0 and result.metadata.unknown_verifications == 1
     assert transport.match_counts[5] == 1
 
@@ -281,9 +289,10 @@ def test_conflicting_duplicate_records_remain_unknown():
     second["platform_number"] = "99"
     source(data)["departures"].append(second)
     result, _ = execute(data)
-    assert result.matches == [] and result.metadata.unknown_verifications == 2
-    assert all(row.verification.reason == "conflicting_duplicate_departures" for row in result.candidates)
-    assert result.metadata.pattern_requests == 1 and result.metadata.pattern_cache_hits == 1
+    assert result.matches == [] and result.metadata.outside_selection_unknowns == 2
+    assert result.diagnostics.outside_selection_unknown_by_reason == {"conflicting_duplicate_departures": 2}
+    assert result.diagnostics.preselection.conflicting_records == 2
+    assert result.metadata.pattern_requests == result.metadata.pattern_cache_hits == 0
 
 
 @pytest.mark.parametrize("second_time", ["2026-11-26T06:05:00Z", "2026-11-25T06:06:00Z"])
@@ -325,7 +334,7 @@ def test_unverifiable_source_fields_are_not_nonmatches_and_cost_no_pattern_reque
     else:
         row[missing] = None
     result, _ = execute(data)
-    assert result.metadata.unknown_verifications == 1 and result.metadata.confirmed_non_matches == 0
+    assert result.metadata.outside_selection_unknowns == 1 and result.metadata.confirmed_non_matches == 0
     assert result.metadata.pattern_requests == 0 and result.matches == []
 
 
@@ -352,7 +361,9 @@ def test_invalid_source_estimate_is_not_silently_replaced_with_the_schedule():
     select(data, A)
     source(data)["departures"][0]["estimated_departure_utc"] = "not-a-timestamp"
     result, transport = execute(data)
-    assert result.status == "unavailable" and result.metadata.candidates_received is None
+    assert result.status == "partial" and result.metadata.candidates_received == 0
+    assert result.diagnostics.outside_selection_unknown_by_reason == {"malformed_departure_record": 1}
+    assert result.diagnostics.ordering.untimed == 1
     assert sum(transport.match_counts[2:]) == 0
 
 

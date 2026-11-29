@@ -93,7 +93,8 @@ def assess_disruption_relevance(notice: Disruption, boarding_stop_id: int,
 
 def get_departures_with_disruptions(stop_id: int, max_results: int = 5, *,
                                    config: PTVConfig | None = None,
-                                   transport: httpx.BaseTransport | None = None) -> DepartureBoard:
+                                   transport: httpx.BaseTransport | None = None,
+                                   record_selector=None) -> DepartureBoard:
     """Build a train departure board without inferring delays or cancellations.
 
     Reuse expansion first, then fetch each necessary route at most once. A
@@ -101,8 +102,9 @@ def get_departures_with_disruptions(stop_id: int, max_results: int = 5, *,
     API failures propagate rather than masquerading as empty disruption lists.
     """
     config = config or PTVConfig.from_env()
+    options = {"record_selector": record_selector} if record_selector is not None else {}
     response = get_departures_response(stop_id, max_results=max_results,
-                                       config=config, transport=transport)
+                                       config=config, transport=transport, **options)
     known = {notice.disruption_id: notice for notice in response.disruptions
              if notice.disruption_id is not None}
     route_records = {}
@@ -133,6 +135,7 @@ def get_departures_with_disruptions(stop_id: int, max_results: int = 5, *,
         ))
     return DepartureBoard(
         stop_id=stop_id, departures=entries,
+        source_departure_count=response.source_departure_count,
         contextual_notices=[notice for notice in response.disruptions if notice.disruption_id not in linked_ids],
         route_notices={route_id: [notice for notice in notices if notice.disruption_id not in linked_ids]
                        for route_id, notices in route_records.items()},

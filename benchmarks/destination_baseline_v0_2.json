@@ -1,0 +1,729 @@
+{
+  "schema_version": 1,
+  "dataset_version": "0.2.0",
+  "reference_time_utc": "2026-11-28T04:00:00Z",
+  "notes": [
+    "Synthetic PTV data only. Expected results are manually authored, independent of production calculations.",
+    "Agent-equivalent budgets remain 20 candidates and 10 pattern attempts in every case.",
+    "Virtual departure retrieval costs 1 second; each pattern HTTP attempt costs 0.25 seconds unless specified.",
+    "Candidate i normally departs 60*(i+1) seconds after reference time; run labels never determine stopping.",
+    "Chronological-prefix expectations are manually authored; baseline v0.1.0 is preserved separately. No production output generates golden labels.",
+    "clock_advances models an explicit freshness-check pause, indexed by aware-clock call (start is call 1)."
+  ],
+  "expected_defaults": {
+    "status": "ok",
+    "partial": false,
+    "duplicates": 0,
+    "conflicts": 0,
+    "unidentified": 0,
+    "invalid_source": 0,
+    "past_excluded": 0,
+    "duplicates_excluded": 0,
+    "cache_hits": 0,
+    "budget_skips": 0,
+    "window_excluded": 0,
+    "unknown_by_reason": {},
+    "earlier": 0,
+    "tied": 0,
+    "later": 0,
+    "untimed": 0,
+    "timed_without_cutoff": 0,
+    "relevant_unknowns": 0,
+    "fulfilled": true,
+    "prefix_resolved": true,
+    "candidate_limit_reached": false,
+    "pattern_limit_reached": false,
+    "patterns_verified": 0,
+    "intentionally_unchecked": 0,
+    "matches_lost": 0,
+    "freshness_restarts": 0,
+    "ordering_confidence": "resolved_within_window",
+    "source_coverage": "unknown"
+  },
+  "cases": [
+    {
+      "case_id": "first_candidate_match",
+      "source_count": 20,
+      "requested": 1,
+      "expected": {
+        "received": 20,
+        "eligible": 20,
+        "unique": 20,
+        "returned": [
+          "bench-0"
+        ],
+        "confirmed_matches": 1,
+        "non_matches": 0,
+        "pattern_requests": 1,
+        "patterns_fetched": 1,
+        "unknown_by_reason": {
+          "prefix_not_checked": 19
+        },
+        "later": 19,
+        "budget_skips": 0,
+        "cutoff_utc": "2026-11-28T04:01:00Z",
+        "status": "partial",
+        "partial": true,
+        "candidate_limit_reached": true,
+        "pattern_limit_reached": false,
+        "elapsed_seconds": 1.25,
+        "patterns_verified": 1,
+        "intentionally_unchecked": 19,
+        "source_coverage": "limited"
+      }
+    },
+    {
+      "case_id": "requested_count_fulfilled_early",
+      "source_count": 20,
+      "requested": 3,
+      "expected": {
+        "received": 20,
+        "eligible": 20,
+        "unique": 20,
+        "returned": [
+          "bench-0",
+          "bench-1",
+          "bench-2"
+        ],
+        "confirmed_matches": 3,
+        "non_matches": 0,
+        "pattern_requests": 3,
+        "patterns_fetched": 3,
+        "unknown_by_reason": {
+          "prefix_not_checked": 17
+        },
+        "later": 17,
+        "budget_skips": 0,
+        "cutoff_utc": "2026-11-28T04:03:00Z",
+        "status": "partial",
+        "partial": true,
+        "candidate_limit_reached": true,
+        "pattern_limit_reached": false,
+        "elapsed_seconds": 1.75,
+        "patterns_verified": 3,
+        "intentionally_unchecked": 17,
+        "source_coverage": "limited"
+      }
+    },
+    {
+      "case_id": "first_ten_nonmatching",
+      "source_count": 20,
+      "requested": 3,
+      "nonmatching_first": 10,
+      "expected": {
+        "received": 20,
+        "eligible": 20,
+        "unique": 20,
+        "returned": [],
+        "confirmed_matches": 0,
+        "non_matches": 10,
+        "pattern_requests": 10,
+        "patterns_fetched": 10,
+        "unknown_by_reason": {
+          "pattern_request_limit": 10
+        },
+        "budget_skips": 10,
+        "cutoff_utc": null,
+        "earlier": null,
+        "tied": null,
+        "later": null,
+        "timed_without_cutoff": 10,
+        "fulfilled": false,
+        "prefix_resolved": null,
+        "relevant_unknowns": 10,
+        "status": "partial",
+        "partial": true,
+        "candidate_limit_reached": true,
+        "pattern_limit_reached": true,
+        "elapsed_seconds": 3.5,
+        "patterns_verified": 10,
+        "ordering_confidence": "insufficient_matches",
+        "source_coverage": "limited"
+      }
+    },
+    {
+      "case_id": "earlier_pattern_failure",
+      "source_count": 20,
+      "requested": 1,
+      "pattern_outcomes": {
+        "0": "unavailable"
+      },
+      "expected": {
+        "received": 20,
+        "eligible": 20,
+        "unique": 20,
+        "returned": [
+          "bench-1"
+        ],
+        "confirmed_matches": 1,
+        "non_matches": 0,
+        "pattern_requests": 2,
+        "patterns_fetched": 1,
+        "unknown_by_reason": {
+          "pattern_unavailable": 1,
+          "prefix_not_checked": 18
+        },
+        "budget_skips": 0,
+        "cutoff_utc": "2026-11-28T04:02:00Z",
+        "earlier": 1,
+        "later": 18,
+        "prefix_resolved": false,
+        "relevant_unknowns": 1,
+        "status": "partial",
+        "partial": true,
+        "candidate_limit_reached": true,
+        "pattern_limit_reached": false,
+        "elapsed_seconds": 1.5,
+        "patterns_verified": 1,
+        "intentionally_unchecked": 18,
+        "ordering_confidence": "unresolved_within_window",
+        "source_coverage": "limited"
+      }
+    },
+    {
+      "case_id": "earlier_pattern_incomplete",
+      "source_count": 20,
+      "requested": 1,
+      "pattern_outcomes": {
+        "0": "incomplete"
+      },
+      "expected": {
+        "received": 20,
+        "eligible": 20,
+        "unique": 20,
+        "returned": [
+          "bench-1"
+        ],
+        "confirmed_matches": 1,
+        "non_matches": 0,
+        "pattern_requests": 2,
+        "patterns_fetched": 2,
+        "unknown_by_reason": {
+          "incomplete_pattern": 1,
+          "prefix_not_checked": 18
+        },
+        "budget_skips": 0,
+        "cutoff_utc": "2026-11-28T04:02:00Z",
+        "earlier": 1,
+        "later": 18,
+        "prefix_resolved": false,
+        "relevant_unknowns": 1,
+        "status": "partial",
+        "partial": true,
+        "candidate_limit_reached": true,
+        "pattern_limit_reached": false,
+        "elapsed_seconds": 1.5,
+        "patterns_verified": 1,
+        "intentionally_unchecked": 18,
+        "ordering_confidence": "unresolved_within_window",
+        "source_coverage": "limited"
+      }
+    },
+    {
+      "case_id": "later_candidates_unchecked",
+      "source_count": 12,
+      "requested": 3,
+      "nonmatching_first": 8,
+      "expected": {
+        "received": 12,
+        "eligible": 12,
+        "unique": 12,
+        "returned": [
+          "bench-8",
+          "bench-9"
+        ],
+        "confirmed_matches": 2,
+        "non_matches": 8,
+        "pattern_requests": 10,
+        "patterns_fetched": 10,
+        "unknown_by_reason": {
+          "pattern_request_limit": 2
+        },
+        "later": 2,
+        "budget_skips": 2,
+        "cutoff_utc": "2026-11-28T04:10:00Z",
+        "fulfilled": false,
+        "relevant_unknowns": 2,
+        "status": "partial",
+        "partial": true,
+        "pattern_limit_reached": true,
+        "elapsed_seconds": 3.5,
+        "patterns_verified": 10,
+        "ordering_confidence": "insufficient_matches"
+      }
+    },
+    {
+      "case_id": "all_candidates_verified",
+      "source_count": 4,
+      "requested": 3,
+      "pattern_outcomes": {
+        "0": "not_served",
+        "2": "not_served"
+      },
+      "expected": {
+        "received": 4,
+        "eligible": 4,
+        "unique": 4,
+        "returned": [
+          "bench-1",
+          "bench-3"
+        ],
+        "confirmed_matches": 2,
+        "non_matches": 2,
+        "pattern_requests": 4,
+        "patterns_fetched": 4,
+        "cutoff_utc": "2026-11-28T04:04:00Z",
+        "fulfilled": false,
+        "elapsed_seconds": 2.0,
+        "patterns_verified": 4,
+        "ordering_confidence": "insufficient_matches"
+      }
+    },
+    {
+      "case_id": "duplicate_departure_records",
+      "source_count": 4,
+      "requested": 1,
+      "record_ids": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "pattern_outcomes": {
+        "1": "not_served"
+      },
+      "expected": {
+        "received": 4,
+        "eligible": 2,
+        "unique": 2,
+        "returned": [
+          "bench-0"
+        ],
+        "confirmed_matches": 1,
+        "non_matches": 0,
+        "pattern_requests": 1,
+        "patterns_fetched": 1,
+        "cache_hits": 0,
+        "duplicates": 2,
+        "duplicates_excluded": 2,
+        "cutoff_utc": "2026-11-28T04:01:00Z",
+        "elapsed_seconds": 1.25,
+        "patterns_verified": 1,
+        "unknown_by_reason": {
+          "prefix_not_checked": 1
+        },
+        "later": 1,
+        "intentionally_unchecked": 1
+      }
+    },
+    {
+      "case_id": "conflicting_duplicate_records",
+      "source_count": 3,
+      "requested": 1,
+      "record_ids": [
+        0,
+        0,
+        1
+      ],
+      "conflict_index": 1,
+      "expected": {
+        "received": 3,
+        "eligible": 3,
+        "unique": 2,
+        "returned": [
+          "bench-1"
+        ],
+        "confirmed_matches": 1,
+        "non_matches": 0,
+        "pattern_requests": 1,
+        "patterns_fetched": 1,
+        "cache_hits": 0,
+        "conflicts": 2,
+        "unknown_by_reason": {
+          "conflicting_duplicate_departures": 2
+        },
+        "cutoff_utc": "2026-11-28T04:02:00Z",
+        "earlier": 2,
+        "prefix_resolved": false,
+        "relevant_unknowns": 2,
+        "status": "partial",
+        "partial": true,
+        "elapsed_seconds": 1.25,
+        "patterns_verified": 1,
+        "ordering_confidence": "unresolved_within_window"
+      }
+    },
+    {
+      "case_id": "missing_candidate_timestamps",
+      "source_count": 3,
+      "requested": 1,
+      "time_overrides": {
+        "0": {
+          "scheduled": null,
+          "estimated": null
+        },
+        "1": {
+          "scheduled": null,
+          "estimated": 120
+        }
+      },
+      "expected": {
+        "received": 3,
+        "eligible": 3,
+        "unique": 1,
+        "returned": [
+          "bench-2"
+        ],
+        "confirmed_matches": 1,
+        "non_matches": 0,
+        "pattern_requests": 1,
+        "patterns_fetched": 1,
+        "unidentified": 2,
+        "invalid_source": 2,
+        "unknown_by_reason": {
+          "missing_departure_time": 1,
+          "missing_boarding_details": 1
+        },
+        "cutoff_utc": "2026-11-28T04:03:00Z",
+        "earlier": 1,
+        "untimed": 1,
+        "prefix_resolved": false,
+        "relevant_unknowns": 2,
+        "status": "partial",
+        "partial": true,
+        "elapsed_seconds": 1.25,
+        "patterns_verified": 1,
+        "ordering_confidence": "unresolved_within_window"
+      }
+    },
+    {
+      "case_id": "candidates_become_past",
+      "source_count": 3,
+      "requested": 1,
+      "seconds_per_pattern": 20.0,
+      "time_overrides": {
+        "0": {
+          "scheduled": 15
+        },
+        "1": {
+          "scheduled": 60
+        },
+        "2": {
+          "scheduled": 90
+        }
+      },
+      "expected": {
+        "received": 3,
+        "eligible": 2,
+        "unique": 3,
+        "returned": [
+          "bench-1"
+        ],
+        "confirmed_matches": 1,
+        "non_matches": 0,
+        "pattern_requests": 2,
+        "patterns_fetched": 2,
+        "past_excluded": 1,
+        "cutoff_utc": "2026-11-28T04:01:00Z",
+        "elapsed_seconds": 41.0,
+        "patterns_verified": 2,
+        "unknown_by_reason": {
+          "prefix_not_checked": 1
+        },
+        "later": 1,
+        "intentionally_unchecked": 1,
+        "matches_lost": 1
+      }
+    },
+    {
+      "case_id": "reverse_provider_order",
+      "source_count": 4,
+      "requested": 2,
+      "record_ids": [
+        3,
+        2,
+        1,
+        0
+      ],
+      "expected": {
+        "received": 4,
+        "eligible": 4,
+        "unique": 4,
+        "returned": [
+          "bench-0",
+          "bench-1"
+        ],
+        "confirmed_matches": 2,
+        "non_matches": 0,
+        "pattern_requests": 2,
+        "patterns_fetched": 2,
+        "cutoff_utc": "2026-11-28T04:02:00Z",
+        "elapsed_seconds": 1.5,
+        "patterns_verified": 2,
+        "unknown_by_reason": {
+          "prefix_not_checked": 2
+        },
+        "later": 2,
+        "intentionally_unchecked": 2
+      }
+    },
+    {
+      "case_id": "candidate_window_maximum",
+      "source_count": 25,
+      "requested": 1,
+      "expected": {
+        "received": 25,
+        "eligible": 20,
+        "unique": 20,
+        "returned": [
+          "bench-0"
+        ],
+        "confirmed_matches": 1,
+        "non_matches": 0,
+        "pattern_requests": 1,
+        "patterns_fetched": 1,
+        "unknown_by_reason": {
+          "prefix_not_checked": 19
+        },
+        "later": 19,
+        "budget_skips": 0,
+        "window_excluded": 5,
+        "cutoff_utc": "2026-11-28T04:01:00Z",
+        "status": "partial",
+        "partial": true,
+        "candidate_limit_reached": true,
+        "pattern_limit_reached": false,
+        "elapsed_seconds": 1.25,
+        "patterns_verified": 1,
+        "intentionally_unchecked": 19,
+        "source_coverage": "limited"
+      }
+    },
+    {
+      "case_id": "budget_reached_without_skips",
+      "source_count": 10,
+      "requested": 1,
+      "expected": {
+        "received": 10,
+        "eligible": 10,
+        "unique": 10,
+        "returned": [
+          "bench-0"
+        ],
+        "confirmed_matches": 1,
+        "non_matches": 0,
+        "pattern_requests": 1,
+        "patterns_fetched": 1,
+        "cutoff_utc": "2026-11-28T04:01:00Z",
+        "pattern_limit_reached": false,
+        "elapsed_seconds": 1.25,
+        "patterns_verified": 1,
+        "unknown_by_reason": {
+          "prefix_not_checked": 9
+        },
+        "later": 9,
+        "intentionally_unchecked": 9
+      }
+    },
+    {
+      "case_id": "budget_reached_exactly",
+      "source_count": 10,
+      "requested": 1,
+      "nonmatching_first": 9,
+      "expected": {
+        "received": 10,
+        "eligible": 10,
+        "unique": 10,
+        "returned": [
+          "bench-9"
+        ],
+        "confirmed_matches": 1,
+        "non_matches": 9,
+        "pattern_requests": 10,
+        "patterns_fetched": 10,
+        "patterns_verified": 10,
+        "cutoff_utc": "2026-11-28T04:10:00Z",
+        "pattern_limit_reached": true,
+        "elapsed_seconds": 3.5
+      }
+    },
+    {
+      "case_id": "all_matches_beyond_ten",
+      "source_count": 20,
+      "requested": 3,
+      "nonmatching_first": 10,
+      "expected": {
+        "received": 20,
+        "eligible": 20,
+        "unique": 20,
+        "returned": [],
+        "confirmed_matches": 0,
+        "non_matches": 10,
+        "pattern_requests": 10,
+        "patterns_fetched": 10,
+        "patterns_verified": 10,
+        "unknown_by_reason": {
+          "pattern_request_limit": 10
+        },
+        "budget_skips": 10,
+        "cutoff_utc": null,
+        "earlier": null,
+        "tied": null,
+        "later": null,
+        "timed_without_cutoff": 10,
+        "fulfilled": false,
+        "prefix_resolved": null,
+        "relevant_unknowns": 10,
+        "status": "partial",
+        "partial": true,
+        "candidate_limit_reached": true,
+        "pattern_limit_reached": true,
+        "elapsed_seconds": 3.5,
+        "ordering_confidence": "insufficient_matches",
+        "source_coverage": "limited"
+      }
+    },
+    {
+      "case_id": "shared_service_destination",
+      "source_count": 4,
+      "requested": 2,
+      "pattern_outcomes": {
+        "1": "not_served"
+      },
+      "run_labels": {
+        "0": "Blackburn",
+        "1": "Blackburn",
+        "2": "Blackburn",
+        "3": "Blackburn"
+      },
+      "platforms": {
+        "0": "9",
+        "1": "10",
+        "2": "7",
+        "3": "8"
+      },
+      "expected": {
+        "received": 4,
+        "eligible": 4,
+        "unique": 4,
+        "returned": [
+          "bench-0",
+          "bench-2"
+        ],
+        "confirmed_matches": 2,
+        "non_matches": 1,
+        "pattern_requests": 3,
+        "patterns_fetched": 3,
+        "patterns_verified": 3,
+        "unknown_by_reason": {
+          "prefix_not_checked": 1
+        },
+        "later": 1,
+        "intentionally_unchecked": 1,
+        "cutoff_utc": "2026-11-28T04:03:00Z",
+        "elapsed_seconds": 1.75
+      }
+    },
+    {
+      "case_id": "final_freshness_replenishment",
+      "source_count": 3,
+      "requested": 1,
+      "clock_advances": {
+        "3": 60
+      },
+      "expected": {
+        "received": 3,
+        "eligible": 2,
+        "unique": 3,
+        "returned": [
+          "bench-1"
+        ],
+        "confirmed_matches": 1,
+        "non_matches": 0,
+        "pattern_requests": 2,
+        "patterns_fetched": 2,
+        "patterns_verified": 2,
+        "past_excluded": 1,
+        "unknown_by_reason": {
+          "prefix_not_checked": 1
+        },
+        "later": 1,
+        "intentionally_unchecked": 1,
+        "matches_lost": 1,
+        "freshness_restarts": 1,
+        "cutoff_utc": "2026-11-28T04:02:00Z",
+        "elapsed_seconds": 61.5
+      }
+    },
+    {
+      "case_id": "tied_candidates",
+      "source_count": 3,
+      "requested": 1,
+      "time_overrides": {
+        "1": {
+          "scheduled": 60
+        }
+      },
+      "expected": {
+        "received": 3,
+        "eligible": 3,
+        "unique": 3,
+        "returned": [
+          "bench-0"
+        ],
+        "confirmed_matches": 2,
+        "non_matches": 0,
+        "pattern_requests": 2,
+        "patterns_fetched": 2,
+        "patterns_verified": 2,
+        "unknown_by_reason": {
+          "prefix_not_checked": 1
+        },
+        "later": 1,
+        "intentionally_unchecked": 1,
+        "cutoff_utc": "2026-11-28T04:01:00Z",
+        "elapsed_seconds": 1.5
+      }
+    },
+    {
+      "case_id": "untimed_candidate_after_prefix",
+      "source_count": 3,
+      "requested": 1,
+      "time_overrides": {
+        "2": {
+          "scheduled": null,
+          "estimated": null
+        }
+      },
+      "expected": {
+        "received": 3,
+        "eligible": 3,
+        "unique": 2,
+        "unidentified": 1,
+        "invalid_source": 1,
+        "returned": [
+          "bench-0"
+        ],
+        "confirmed_matches": 1,
+        "non_matches": 0,
+        "pattern_requests": 1,
+        "patterns_fetched": 1,
+        "patterns_verified": 1,
+        "unknown_by_reason": {
+          "missing_departure_time": 1,
+          "prefix_not_checked": 1
+        },
+        "later": 1,
+        "untimed": 1,
+        "relevant_unknowns": 1,
+        "prefix_resolved": false,
+        "intentionally_unchecked": 1,
+        "cutoff_utc": "2026-11-28T04:01:00Z",
+        "status": "partial",
+        "partial": true,
+        "ordering_confidence": "unresolved_within_window",
+        "elapsed_seconds": 1.25
+      }
+    }
+  ]
+}

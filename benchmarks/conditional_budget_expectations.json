@@ -1,0 +1,22 @@
+{
+  "version": "19C.9-v1",
+  "time_allowance_seconds": 5,
+  "provenance": "Independent elapsed-time arithmetic. Preserve 19C.8 expectations everywhere except the deliberately slow conditional scenario. Initial departure HTTP costs 1 second; ten initial patterns cost 100 seconds. At 101 seconds, the 5-second issuance window is exhausted: do not attempt an eleventh lookup. The +60 second match expired; the +120 second match remains upcoming.",
+  "case_overrides": {
+    "freshness_during_slow_patterns": {
+      "conditional15": {
+        "expected": {
+          "returned": ["bench-1"],
+          "pattern_requests": 10,
+          "patterns_fetched": 10,
+          "unknown_by_reason": {"pattern_time_limit": 10},
+          "elapsed_seconds": 101,
+          "matches_lost": 1,
+          "past_excluded": 1
+        },
+        "time_limit_reached": true,
+        "oracle_policy": "fixed_10"
+      }
+    }
+  }
+}

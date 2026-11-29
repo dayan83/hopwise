@@ -4,6 +4,7 @@ import re
 
 import httpx
 
+from incomplete_pattern_evidence import describe_incomplete
 from models import Departure, DestinationVerification, StoppingPattern
 from ptv import PTVConfig, PTVRequestError, get_stopping_pattern
 
@@ -30,6 +31,8 @@ def verify_destination(pattern: StoppingPattern, boarding_stop_id: int, destinat
     def result(status, reason):
         return DestinationVerification(status=status, reason=reason, run_ref=pattern.run_ref,
                                        boarding_stop_id=boarding_stop_id, destination_stop_id=destination_stop_id,
+                                       incomplete_evidence=(describe_incomplete(pattern, boarding_stop_id, destination_stop_id)
+                                                            if reason == "incomplete_pattern" else None),
                                        **evidence)
 
     if pattern.health not in (None, 1):

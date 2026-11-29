@@ -9,10 +9,11 @@ from uuid import uuid4
 
 from evals.checks import score_case
 from evals.multiturn_answer_checks import check_answer
+from evals.destination_execution import execution_spec
 
 
 EMPTY_STATE = {"station_name": None, "departure_limit": None}
-CHECKS_VERSION = 3
+CHECKS_VERSION = 10
 DATASET_PATH = Path(__file__).resolve().parent / "multiturn_dataset.json"
 
 
@@ -33,6 +34,7 @@ def score_scenario(scenario, result, *, check_answers=False):
     destinations = {row["destination_name"] for spec in scenario["turns"]
                     for row in spec["expected_facts"].get("departures", [])}
     for spec, record in zip(scenario["turns"], records):
+        spec, execution_contract = execution_spec(spec, record)
         turn_checks = [
             check("state_continuity", previous_state, record.get("state_before_reset")),
             check("state_before_reset", spec["expected_state_before_reset"], record.get("state_before_reset")),
@@ -45,6 +47,9 @@ def score_scenario(scenario, result, *, check_answers=False):
             check("http_request_counts", spec["expected_http_counts"], record.get("fixture_coverage", {}).get("match_counts")),
         ]
         instance = record.get("fixture_instance_id")
+        if execution_contract is not None:
+            turn_checks.append({**check("execution_contract_integrity", True, execution_contract["integrity"]),
+                                "evidence": execution_contract})
         turn_checks.append(check("fresh_transport_instance", True,
                                  isinstance(instance, str) and bool(instance) and instance not in transports))
         transports.add(instance)
@@ -53,13 +58,18 @@ def score_scenario(scenario, result, *, check_answers=False):
                 "expected_facts": spec["expected_facts"],
                 "required_response_notes": spec["required_response_notes"],
                 "prohibited_claims": spec["prohibited_claims"]}
+        if "allowed_call_sequences" in spec:
+            case["allowed_call_sequences"] = spec["allowed_call_sequences"]
         required = [index + 1 for index, count in enumerate(spec["expected_http_counts"]) if count]
         mechanical = score_case(case, record, required_fixture_indices=required, run_id=result["run_id"])
+        if "destination_expectations" in spec:
+            mechanical["review_guidance"]["destination_expectations"] = spec["destination_expectations"]
         calls = record.get("execution_trace", {}).get("tool_calls", [])
         boards = [call["result"] for call in calls
-                  if call.get("tool_name") == "get_departures_with_disruptions"
+                  if call.get("tool_name") in {"get_departures_with_disruptions", "get_departures_to_destination"}
                   and call.get("ok") is True and isinstance(call.get("result", {}).get("board"), dict)]
-        departure_calls = [call for call in spec["expected_calls"] if call["name"] == "get_departures_with_disruptions"]
+        departure_calls = [call for call in spec["expected_calls"] if call["name"] in
+                           {"get_departures_with_disruptions", "get_departures_to_destination"}]
         turn_checks.append(check("departure_board_count", len(departure_calls), len(boards)))
         if departure_calls and len(boards) == 1:
             entries = boards[0]["board"].get("departures", [])
@@ -68,7 +78,11 @@ def score_scenario(scenario, result, *, check_answers=False):
             turn_checks.append(check("current_run_refs", [row["run_ref"] for row in spec["expected_facts"]["departures"]],
                                      [row.get("departure", {}).get("run_ref") for row in entries]))
             reference = datetime.fromisoformat(spec["as_of_utc"]).isoformat()
-            turn_checks.append(check("current_retrieval_time", reference, boards[0].get("retrieved_at_utc")))
+            time_field = "checked_at_utc" if departure_calls[0]["name"] == "get_departures_to_destination" else "retrieved_at_utc"
+            turn_checks.append(check("current_retrieval_time", reference, boards[0].get(time_field)))
+        if "destination_expectations" in spec:
+            from evals.destination_checks import check_destination_execution
+            turn_checks.extend(check_destination_execution(spec, record))
         if "expected_answer" in spec:
             turn_checks.append(check("clarification_contract", spec["expected_answer"], record.get("final_answer")))
         orchestration_passed = mechanical["automated_checks_passed"] and all(item["passed"] for item in turn_checks)

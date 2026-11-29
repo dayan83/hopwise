@@ -342,7 +342,7 @@ Tool/state checks and answer coverage are reported separately. Correct tools
 paired with an old or incomplete answer fail the answer checks, even when the
 turn completed without errors. Scripted mode keeps its original orchestration
 checks; its brief protocol answers are not graded as model-generated prose.
-New reports use schema version 2 and checks version 3. The dataset and original expectations
+New reports use schema version 2 and checks version 9. The dataset and original expectations
 are unchanged, and earlier reports retain their original version and meaning.
 
 Each answer and individual check now has a status:
@@ -494,3 +494,856 @@ These tests block live network/client paths and cover matching, clock isolation,
 all fourteen fixtures, sequential case isolation, saved errors/results, scoring
 denominators and preservation of manual labels. The rest of the offline suite
 also covers the agent, service and Streamlit boundary.
+
+## Destination-aware suite
+
+The separate [destination dataset](../evals/destination_dataset.json), version
+**0.1.0**, covers six scenarios across eleven turns. It does not extend or replace
+the fourteen-case single-turn dataset or the five-scenario basic conversation suite.
+
+| Scenario ID | Turns | Golden behaviour |
+| --- | --- | --- |
+| `single_turn_destination` | 1 | Resolve Richmond and Blackburn, then return one stopping-pattern-confirmed match |
+| `change_origin_retain_destination` | 2 | Switch to Flinders Street, retain Blackburn, search both names again |
+| `change_destination_retain_origin` | 2 | Retain Richmond, switch to Glen Waverley, search both names again |
+| `destination_count_followup` | 2 | Retain both names, request two fresh confirmed matches |
+| `return_to_general_departures` | 3 | Select the general tool with limits three then two, clearing the destination preference |
+| `partial_destination_verification` | 1 | Keep an earlier unverified candidate distinct from a confirmed match and a confirmed non-match |
+
+Seven [synthetic PTV snapshots](../evals/destination_fixtures) supply station
+searches, candidate boards and stopping patterns. Reference times are fixed on
+27 November UTC, displaying on **28 November 2026 AEDT (UTC+11)**. Only Richmond's
+1162 ID is drawn from a known station identity; other IDs and all services are
+synthetic. Pattern arrays are deliberately reversed and sequences nonconsecutive.
+Run references, timestamps and platforms change between related turns.
+
+Each turn explicitly defines its expected calls/arguments, state before/after,
+HTTP request counts, source records, candidate verification labels, required
+response notes and prohibited claims. Delay labels were authored from timestamp
+subtraction independently of production helpers. The [scripted replies](../evals/destination_scripts.json)
+are separate protocol inputs, not outputs generated from the golden expectations.
+
+Run all scenarios without API calls:
+
+```sh
+uv run --offline --frozen python -m evals.multiturn --suite destination --all
+```
+
+Run one scenario:
+
+```sh
+uv run --offline --frozen python -m evals.multiturn --suite destination --scenario partial_destination_verification
+```
+
+The existing runner, `ConversationState`, `FixtureTransport`, scoped clock,
+`AgentTrace` and model recording wrapper are reused. Each scenario gets its own
+state; each turn gets a new transport and station-search provenance. Golden
+HTTP counts require fresh candidate and pattern requests, including the expected
+HTTP 503 for the earlier unverified candidate. There is no live PTV fallback.
+Requested and validated arguments are compared separately by `call_id`, and both
+station roles must have an earlier unambiguous search in the same turn. Either
+station-search order is explicitly allowed; IDs and result counts remain exact.
+
+Source checks now recognise both departure tools. Destination checks compare
+confirmed/unknown/non-match counts, bounded budgets and returned run identities.
+The corrected answer checker still recognises numbered/bulleted lists, bold labels
+and tables. For this suite only, services sharing a terminus are distinguished
+using their labelled scheduled times before checking their estimates and platforms.
+The requested destination is an allowed service label only for golden-confirmed
+matches. Missing estimates must be acknowledged, with no invented replacement.
+Checks version 4 introduced destination-specific identity checks; version 5 adds
+conservative fragment grouping and partial-search wording recognition. Saved
+reports and golden expectations are never rewritten.
+
+The partial case checks for narrowly recognisable uncertainty wording and explicit
+unsupported claims such as "This is guaranteed to be the globally next matching
+train." Other wording can require manual review. Recognising a caveat is wording
+coverage, not proof of complete grounding. Broad semantic assessment remains manual.
+
+New results are saved under `evals/results/destination/<run_id>/`, which is ignored
+by Git. Inspect `summary.json` and `scenarios/<scenario_id>/result.json` for per-turn
+answers, requested calls, validated executions, source records, context transitions,
+fixture coverage, checks, model/configuration hashes, duration and token usage.
+Orchestration success is separate from answer verification. Answer statuses remain
+`verified`, `factual_mismatch` and `unrecognized_format`; the latter two fail the
+automated answer check. Every new `reviews.csv` leaves its 0–2 factual accuracy,
+grounding and relevance fields empty for a human reviewer.
+
+Real OpenAI evaluation requires deliberate opt-in and the existing environment
+configuration (`OPENAI_API_KEY`, `OPENAI_MODEL`). PTV still uses only these fixtures:
+
+```sh
+uv run --frozen python -m evals.multiturn --suite destination --all --real-llm
+```
+
+An optional `--model` override also requires `--real-llm`. The default scripted
+command never constructs an SDK client or loads credentials, even when keys exist.
+No real-model destination evaluation was executed during implementation. Scripted
+success verifies plumbing and checker discrimination; it does not measure LLM quality.
+
+Rescore saved destination results or summarise edited reviews fully offline:
+
+```sh
+uv run --offline --frozen python -m evals.multiturn_checks --dataset evals/destination_dataset.json --run-dir evals/results/destination/<run_id>
+uv run --offline --frozen python -m evals.multiturn --review-run evals/results/destination/<run_id>
+uv run --offline --frozen pytest -q tests/test_destination_evaluation.py
+```
+
+Rescoring verifies dataset/fixture hashes and writes a new `rescores/` directory,
+preserving original answers and review labels. Fixture contracts currently require
+the defined station-query spellings, with surrounding whitespace accepted. Different
+search wording can produce a fixture miss. The tool intentionally omits full candidate
+records; unknown handling is checked through independent fixture evidence, coverage,
+summary counts and exclusion from confirmed results. Arbitrary prose, unusual service
+labels, and indistinguishable same-time services may still require manual review.
+
+### Saved Terra answers and checker version 5
+
+The destination run `20261128T004602Z_43e0ca9bf1a2` passed orchestration for all
+six scenarios, but its original checker recognised only three of eleven answers.
+Read-only review found correct service facts spread across prose paragraphs,
+separate platform sentences and complementary bullets. One uncertainty assertion
+also required a particular clause order and vocabulary.
+
+Offline rescoring with version 5 verifies **11/11 saved answers** and **6/6
+scenarios**, compared with the original **3/11** and **0/6**. Orchestration remains
+**6/6**. This corrects answer recognition; it is not a new model run or measured
+improvement in agent behaviour. There are no remaining failed assertions or
+unrecognised formats in this run. All eleven answers still retain the separate
+manual quality-review requirement.
+
+The [versioned rescore summary](../evals/results/destination/20261128T004602Z_43e0ca9bf1a2/rescores/20261128T011829Z_24b1343ae082/summary.json)
+is a local, Git-ignored artifact. Original summaries, model outputs and review
+labels remain unchanged.
+
+Version 5 groups adjacent complementary answer fragments. A second timing block,
+repeated field, two identified services, numbered-item boundary or table row
+prevents merging. Unexpected service names also establish boundaries. Unrelated
+prose and notice headings interrupt grouping. Missing values remain missing;
+neither fixture values nor expected service counts fill answer fields.
+
+Partial-search checks require a candidate/stopping-pattern verification gap linked
+to possible earlier matches or uncertain ordering, in either clause order. A
+generic on-time disclaimer is insufficient. Explicit exhaustive-search claims,
+global-next guarantees and assertions that unknown services are confirmed matches
+or non-matches fail. This is bounded language recognition, not a complete semantic
+judge; ambiguous or unsupported formats still require manual review.
+
+Regression tests use sanitized copies of all eleven saved answers alongside
+wrong-time/platform, swapped-association, stale/missing/extra-service and unsafe
+uncertainty counterexamples. Rescoring uses the existing hash-checked command
+above and creates a new report under the original run's `rescores/` directory.
+Original model outputs, scores and manual labels remain unchanged. Automated
+verification still leaves the full factual-accuracy, grounding and relevance
+rubric to a human reviewer.
+
+### Destination-role presentation contract
+
+Checker version 6 adds an opt-in `destination_presentation: true` turn contract.
+New regression examples distinguish the boarding origin, requested alighting stop
+and the PTV run's destination label. They include Bayswater → Ringwood with a
+Parliament-labelled run, Richmond → Blackburn with a Lilydale-labelled run,
+matching destination names and unknown stopping-pattern verification.
+
+The contract requires a confirmed requested-stop statement for returned matches.
+When the PTV name differs, it must be labelled as a service destination, rather
+than an unqualified passenger destination or an independently verified terminus.
+Wrong service labels, invented missing names and confirmed-stop claims for
+unverified candidates fail. Journey headings and explicit destination details can
+be recognised as complementary answer fragments without replacing the original
+field values. Identical service/passenger names need no redundant extra label.
+
+Frozen datasets omit this opt-in contract, so their historical presentation
+expectations, fixtures, scores and saved answers remain unchanged. These new
+examples are offline regressions, not a new real-model evaluation. Unrecognised
+wording still requires manual review; recognising the expected wording does not
+prove complete grounding.
+
+### Passenger time recognition (checker version 7)
+
+The checker recognises labelled 12-hour times, including **1:19 pm (estimated)**,
+and weekday/date prefixes used across midnight. It checks the precision stated in
+the answer: an explicit `9:58:30 am` must match all seconds; `9:58 am` is checked
+against the golden hour/minute and does not establish second-level accuracy.
+Minutes are truncated for display, not rounded. Wrong minutes, explicit seconds,
+dates, weekdays and supplied timezones still fail, as do wrong platforms,
+swapped service associations, missing/extra services and stale answers. Two
+otherwise indistinguishable services within the same minute cannot be verified
+by guessing their identity.
+
+The short warning **Some services could not be verified, so an earlier matching
+train may be available** is recognised as a verification gap plus possible earlier
+matches. A generic timing disclaimer, an unsupported globally-next guarantee,
+or declaring unknown candidates non-matches still fails. Existing datasets,
+fixtures, saved answers, scores and reviews are not rewritten. Version 7 records
+the intentional passenger precision change; it does not retroactively report
+historical runs as evaluations of the current prompt.
+
+### Test-count audit after 18A.1 and 18B
+
+Reported checkpoints reconcile as **881 → 835 → 854**: the chat-only UI increment
+removed/reworked a net 46 obsolete UI tests, then the first destination-role
+presentation increment added 19 offline regressions. The removed conventional UI
+modules have **13 + 17 + 10 = 40** parametrized tests in Git's last committed
+versions. The local pytest cache also records retired suggestion-button and
+lookup-interaction variants; it accumulates historical names and is not an exact
+snapshot of the 881-test working tree. That uncommitted snapshot is unavailable,
+so the precise membership of the remaining net UI change cannot be independently
+reconstructed from Git alone.
+
+No pytest collection configuration change or accidental backend-test removal was
+found. The two non-UI test names changed since the last commit correspond to the
+three-tool schema and the intentionally updated unknown-station preference
+behaviour; their regression coverage remains. Current chat tests exercise reset,
+follow-ups, errors, session isolation and fixture-backed backend integration.
+Backend search, departures, disruptions, timing, stopping patterns and destination
+tests remain. Obsolete station-lookup UI tests are intentionally not restored.
+
+The completed 18B presentation increment adds **43** offline regressions without
+removing tests: **854 + 43 = 897 passed**. The existing scripted destination suite
+passes **6/6 scenarios and 11/11 answers**; basic multi-turn passes **5/5 scenarios
+across eight turns** (its default scripted run checks orchestration, rather than
+grading its deliberately brief protocol answers). Both new runs have zero errors
+and fixture misses. Results are in new run directories; historical reports remain
+unchanged. Conciseness and notice emphasis are prompt policies that still need
+separately enabled real-model review, not measured improvements from scripted replies.
+
+### Train-line disruption regression increment
+
+`tests/test_line_disruptions.py` adds 56 offline cases using the fixed synthetic
+`tests/fixtures/line_disruptions.json` response structure and in-memory variants.
+Route IDs in this fixture are invented test identifiers, not production mappings.
+Coverage includes catalogue-based name resolution, Current/Planned/other statuses,
+unknown date bounds, contradictory dates, broader notices, material accessibility
+warnings, deduplication, API/malformed-data failures, strict tool validation,
+sanitized traces and a destination follow-up after an intervening line question.
+
+The full suite passes **953 tests**. New scripted destination results pass
+**6/6 scenarios and 11/11 answer checks**; the basic scripted multi-turn suite
+passes **5/5 scenarios across eight turns**. Both have zero errors and fixture
+misses. The existing datasets, scoring logic and historical results are unchanged.
+The request recorder now permits `line_name` so requested and executed arguments
+remain inspectable when future line evaluations are added. No new real-model
+evaluation was run; scripted calls and prompt contracts do not prove Terra's
+actual tool choice, prioritization or final wording.
+
+### Time-aware disruption relevance regression increment (19B)
+
+`tests/test_line_disruption_relevance.py` adds 44 offline regressions using the new
+synthetic `tests/fixtures/line_relevance_frankston.json` fixture and in-memory variants.
+Its frozen query time is **3:00 pm AEDT on 28 November 2026**. Manually authored
+facts include a cancellation window ending at **2:30 pm**, a separate still-open
+service notice, future buses, Stony Point bus information also associated with
+Frankston, broad Southern Cross maintenance, and explicit access restrictions.
+The source's Current label on the ended notice is intentionally preserved.
+
+Tests cover half-open boundaries, missing/partial/invalid date information, midnight,
+both Melbourne DST transitions, unclear and conflicting associations, negated
+access statements, stable passenger ordering, record/ID preservation, sanitized
+traces, API failures and a destination follow-up after a line query. Existing
+golden fixtures and historical results are not edited. Scripted output confirms
+data flow and instruction contracts; it does not measure the model's final prose.
+
+The complete offline suite passes **997 tests**. New scripted runs pass **6/6
+destination scenarios with 11/11 answer checks**, and **5/5 basic multi-turn
+scenarios across eight turns** (orchestration checks in the default scripted mode).
+Both have zero errors and fixture misses. No live OpenAI or PTV calls were made;
+existing saved runs and scoring expectations are preserved.
+
+### Boarding identification and question-led summaries (19B.1)
+
+Checker version 8 recognises explicit **Belgrave-bound service** headings/cells and
+**Confirmed to stop at Blackburn** assertions. Adjacent estimated/scheduled fields
+can belong to one explicit service block, while a new heading, numbered item,
+table row or repeated field retains a service boundary. The checker reads actual
+answer values and never fills missing data from a fixture. This supports identical
+run labels with different schedules/platforms without merging the services.
+
+New regression specs opt into `service_label_first: true` alongside the existing
+destination-role contract. This requires a leading service label when PTV supplies
+one; historical specs retain their earlier presentation rules. Wrong times,
+platforms, labels, service associations, invented/missing/stale services and
+unverified stop claims remain rejected. The verified/factual_mismatch/
+unrecognized_format distinction and minute/second precision rules are retained.
+
+`tests/test_boarding_presentation.py` adds 27 offline cases with synthetic in-memory
+PTV fixtures. These cover different/shared run labels, missing labels, an unknown
+pattern even when the label equals the passenger destination, Markdown layouts,
+negative factual controls, and planned/current/general question policies. Scripted
+responses verify the query, instructions, annotations and output data path; they
+do not establish that Terra follows the requested prose ordering. No golden data
+or historical results are rewritten, and no live API calls are made.
+
+The subsequent label refinement uses **Belgrave service**, **Lilydale service**
+and **Parliament service**. Checker version 9 accepts those explicit headings/cells
+while retaining historical **-bound service** recognition. Generic phrases such as
+"current service changes" are not service headings; field grouping still respects
+separate train records. The original PTV name, missing-name behaviour, prominent
+placement and verification requirements are unchanged. Focused negative controls
+remain in place, and three compatibility cases exercise historical labels without
+rewriting any saved answers or golden fixtures.
+
+Validation after this refinement: **1,027 offline pytest tests pass**; the scripted
+destination suite passes **6/6 scenarios and 11/11 answer checks**, with zero
+errors or fixture misses. Retrieval, verification, budgets, conversation logic,
+golden fixtures and historical results are unchanged. Actual model wording still
+requires manual review; no live API calls were made for this validation.
+
+### Destination coverage benchmarks (19C.2)
+
+These benchmarks measure the current Python search algorithm, separately from
+agent-answer quality and all historical golden evaluations. Their independently
+authored expectations live in `benchmarks/destination_cases.json` (v0.1.0).
+`benchmarks/destination.py` builds synthetic PTV response structures and runs the
+existing service through `FixtureTransport`, with fake configuration, no credential
+loading, no OpenAI client and no live-network fallback. Request mismatches raise
+`fixture_miss` rather than being reported as API failures or empty results.
+
+```sh
+uv run --offline --frozen python -m benchmarks.destination --all
+uv run --offline --frozen python -m benchmarks.destination --case first_candidate_match
+uv run --offline --frozen pytest -q tests/test_destination_diagnostics.py
+```
+
+Each execution creates a new ignored directory under
+`evals/results/destination_benchmarks/<run_id>/summary.json`, containing case IDs,
+dataset version/hash, expected and observed counters, failed-check names, fixture
+match counts, actual pattern-request order, ordering uncertainty and stage timings.
+`--results-dir` can select another output directory. No historical output is edited.
+
+All scenarios use the same frozen reference, **28 November 2026 04:00 UTC**.
+Ordinary candidates are one minute apart. Each virtual departure fetch costs
+one second and each pattern attempt 0.25 seconds, including errors. The freshness
+scenario instead charges 20 seconds per pattern and moves the aware clock by the
+same virtual elapsed time. Local processing consumes zero virtual time; these
+durations are a reproducible latency model, not measurements of PTV performance.
+The budgets remain 20 candidates and 10 pattern attempts. Expectations are literal
+manual labels; they are not generated from production calculations.
+
+| Case | Returned / requested | Pattern attempts / fetched | Cache hits | Eligible unknowns (reason) | Relative unknowns E/T/L/U | Existing partial | Virtual seconds |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| First candidate matches | 1/1 | 10/10 | 0 | 10 budget skips | 0/0/10/0 | Yes | 3.5 |
+| Early count fulfilled | 3/3 | 10/10 | 0 | 10 budget skips | 0/0/10/0 | Yes | 3.5 |
+| First ten nonmatching | 0/3 | 10/10 | 0 | 10 budget skips | No cutoff; 10 timed | Yes | 3.5 |
+| Earlier pattern failure | 1/1 | 10/9 | 0 | 1 unavailable + 10 budget skips | 1/0/10/0 | Yes | 3.5 |
+| Earlier pattern incomplete | 1/1 | 10/10 | 0 | 1 incomplete + 10 budget skips | 1/0/10/0 | Yes | 3.5 |
+| Later candidates unchecked | 2/3 | 10/10 | 0 | 2 budget skips | 0/0/2/0 | Yes | 3.5 |
+| All candidates verified | 2/3 | 4/4 | 0 | 0 | 0/0/0/0 | No | 2 |
+| Identical duplicates | 1/1 | 2/2 | 2 | 0 | 0/0/0/0 | No | 1.5 |
+| Conflicting duplicates | 1/1 | 2/2 | 1 | 2 conflicting records | 2/0/0/0 | Yes | 1.5 |
+| Missing timestamps | 1/1 | 1/1 | 0 | 1 missing time + 1 missing boarding details | 1/0/0/1 | Yes | 1.25 |
+| Candidates become past | 1/1 | 3/3 | 0 | 0 (2 excluded as past) | 0/0/0/0 | No | 61 |
+| Reverse provider order | 2/2 | 4/4 | 0 | 0 | 0/0/0/0 | No | 2 |
+| Candidate window maximum | 1/1 | 10/10 | 0 | 10 budget skips; 5 additional raw records sliced | 0/0/10/0 | Yes | 3.5 |
+| Budget reached, no skips | 1/1 | 10/10 | 0 | 0 | 0/0/0/0 | No | 3.5 |
+
+E/T/L/U means earlier/tied/later/untimed relative to the last **returned** match.
+The all-verified case has only two matches among four candidates; it is not an API
+failure, and does not prove no other services exist beyond that response. Reaching
+the pattern budget exactly is also distinct from skipping a candidate. The new
+diagnostics do not change the existing partial status or passenger warnings.
+
+Before a future chronological-prefix optimization is accepted, require unchanged
+returned identities/times/platforms/notices and conservative verification for
+these cases and the existing service tests. Resolve every earlier/tied/untimed
+candidate needed for the requested prefix, or retain explicit uncertainty. Keep
+shortfall uncertainty when fewer matches are found, final freshness/deduplication,
+the full occurrence cache key, API ceilings and retrieved-window/global coverage
+distinction. Demonstrate fewer actual pattern attempts for early-success cases
+without hiding failures or increasing other scenarios' budgets. No early stopping
+or passenger-warning change is implemented here.
+
+Validation for 19C.2: **1,062 offline pytest tests pass**, including **35 new
+diagnostics/benchmark tests**. All **14/14** benchmarks match their independent
+expectations with zero fixture misses. The existing scripted destination suite
+passes **6/6 scenarios and 11/11 answer checks**; the basic multi-turn suite passes
+**5/5 scenarios across eight turns**. Both have zero errors or fixture misses.
+The tests forbid real HTTP/OpenAI clients and credential loading for the new
+paths, check traced/untraced model-request equality, and cover unavailable source
+boards, excluded malformed rows, tied/estimated/untimed unknowns, window counts,
+final freshness, duplicates, sanitization and saving without overwrites.
+
+A local warm microbenchmark (50 warmups, 1,000 samples, 20 synthetic candidates)
+measured `build_diagnostics()` at **0.059 ms median / 0.097 ms p95**. This measures
+only counter/ordering construction, not complete instrumentation, trace
+serialization or end-to-end service overhead. No live latency was measured.
+Production adds five monotonic samples on the normal path and no additional API
+requests. All prior golden datasets, fixtures, saved runs and existing tests were
+preserved; newly generated benchmark/evaluation reports use separate run IDs.
+
+### Chronological-prefix benchmark comparison (19C.3)
+
+The benchmark dataset is now v0.2.0 with 20 cases. The original v0.1.0 labels are
+retained byte-for-byte in `benchmarks/destination_baseline_v0_1.json`; the original
+19C.2 reports remain untouched. New reports include baseline/current counters,
+selected run identities, returned service labels/platforms/timestamps, warnings,
+and request/time differences. Six added cases cover exact budget exhaustion,
+matches only beyond candidate ten, shared service labels, final-check
+replenishment, ties and an untimed record behind a successful timed prefix.
+
+| Original case | Pattern attempts before → after | Virtual seconds before → after |
+| --- | --- | --- |
+| First candidate matches | 10 → 1 | 3.5 → 1.25 |
+| First three match | 10 → 3 | 3.5 → 1.75 |
+| First ten nonmatching | 10 → 10 | 3.5 → 3.5 |
+| Earlier request fails | 10 → 2 | 3.5 → 1.5 |
+| Earlier pattern incomplete | 10 → 2 | 3.5 → 1.5 |
+| Requested count not fulfilled | 10 → 10 | 3.5 → 3.5 |
+| All four candidates verified | 4 → 4 | 2 → 2 |
+| Exact duplicates | 2 → 1 | 1.5 → 1.25 |
+| Conflicting duplicates | 2 → 1 | 1.5 → 1.25 |
+| Missing timestamps | 1 → 1 | 1.25 → 1.25 |
+| Candidates become past | 3 → 2 | 61 → 41 |
+| Reversed provider order | 4 → 2 | 2 → 1.5 |
+| Candidate window maximum | 10 → 1 | 3.5 → 1.25 |
+| Previously reached budget | 10 → 1 | 3.5 → 1.25 |
+
+Across the same 14 cases, attempts fall from **96 to 41**, saving **55 (57.3%)**.
+Virtual duration falls from **97.25 to 63.75 seconds**. These are controlled model
+costs, not live latency measurements. Returned identities are unchanged in 13/14:
+in the advancing-clock case, the faster search safely returns `bench-1` at second
+41, before its departure at second 60; the old full scan reached second 61 and
+returned `bench-2` instead. This is independently labelled, not a forced identity
+match to the slower baseline. Cache hits fall from three to zero because duplicate
+records are now excluded before pattern processing.
+
+The new exact-budget case still makes ten requests with zero budget skips; the
+all-matches-beyond-ten case makes ten requests, returns no confirmed matches and
+retains ten unknowns rather than claiming no train serves the destination. The
+final-boundary-pause case expires one selected match and replaces it with two
+total pattern requests. Earlier, tied and untimed unknowns remain conservative;
+later intentional skips are separately visible without implying earlier matches.
+
+The historical destination dataset v0.1.0 froze exact full-scan HTTP counts and
+aggregate verification counters. Those performance expectations necessarily
+change with early stopping. `evals/destination_execution_v0_2.json` adds independent,
+exact counts for the five affected fixed fixtures. Checker version 10 applies
+these only to records marked `chronological_prefix_v1`, after checking the base
+dataset hash, fixture hash and requested limit. Every selected-service fact,
+timestamp, platform, tool argument, conversation expectation and answer check is
+unchanged. Older records keep their original strict execution expectations;
+there is no general allowance for unused requests. Missing required patterns,
+extra requests, incorrect counters and invalid profile provenance still fail.
+The selected profile/hash is recorded in each turn's check evidence. No historical
+dataset, fixture, saved output or manual review is edited.
+
+Validation: **1,097 offline pytest tests pass** (35 more than the 19C.2 baseline).
+All **20/20** synthetic cases match independently authored expectations. The
+destination suite passes **6/6 scenarios and 11/11 answer checks**, and the basic
+multi-turn suite passes **5/5 scenarios across eight turns**. All report zero
+fixture misses/errors. Regression controls cover exact duplicates, late conflicts,
+shared labels/platform associations, tied/untimed/failed patterns, estimate-based
+ordering, repeated final-check expiry, replacement-budget exhaustion and preserved
+historical execution contracts. No OpenAI or live PTV requests were made. Real-model
+compliance with the revised confidence wording and actual network latency remain
+unmeasured in this increment.
+
+Use the same offline commands:
+
+```sh
+uv run --offline --frozen python -m benchmarks.destination --all
+uv run --offline --frozen python -m evals.multiturn --suite destination --all
+uv run --offline --frozen python -m evals.multiturn --all
+uv run --offline --frozen pytest -q
+```
+
+### Opt-in Streamlit capture regression increment (19C.5)
+
+`tests/test_streamlit_diagnostics.py` adds 25 offline cases. AppTest exercises
+capture off by default, enabled success/failure, failures before any tool,
+fresh collectors across turns, five-capture retention, session isolation, reset,
+toggle/selection/rerun behaviour, and native download data/options. The existing
+15 chat tests retain their history, error, layout and conversation assertions;
+only sidebar-control expectations change.
+
+A real agent with a scripted LLM and fixed PTV transport asks Python for three
+destination services, receives two, and deliberately renders a shorter answer.
+The export preserves the validated limit, both service records, metadata and
+diagnostics, while its chat-turn number identifies the visible response for
+manual comparison. Raw model argument JSON and arbitrary question/final-answer
+text are not exported; free-text tool queries/echoes and notice descriptions are
+also withheld. This is diagnostic capture, not automatic final-answer scoring.
+
+Safety controls cover known credentials, signed URLs, unknown Authorization
+Bearer/Basic/Digest values, raw exception categories, personal free text, missing
+metrics, non-destination questions, strict JSON and oversized/invalid trace data.
+The shared redactor now removes an entire Authorization header value. Captures
+use Melbourne-aware timestamps, with summer/winter offsets tested. AppTest checks
+valid JSON passed to the native download button and `on_click="ignore"`; the actual
+browser file-save interaction still needs manual inspection.
+
+Validation: **1,122 offline pytest tests pass**. Scripted destination evaluation
+passes **6/6 scenarios and 11/11 answer checks**; the basic multi-turn suite passes
+**5/5 scenarios across eight turns**. Both have zero errors and fixture misses.
+No production retrieval, stopping-pattern rules, budgets, model instructions or
+conversation semantics change. Existing fixtures and historical outputs are
+preserved; new scripted reports use separate run IDs. No paid or live API calls
+were made. Normal Streamlit questions still use the configured live services only
+when a user explicitly submits them.
+
+### Full-buffer candidate selection regression increment (19C.7)
+
+Benchmark dataset v0.3.0 has 26 cases. The v0.2.0 labels are preserved byte-for-byte
+in `benchmarks/destination_baseline_v0_2.json`, alongside v0.1.0. Historical reports,
+golden evaluation datasets, fixed API fixtures and versioned evaluation contracts
+are unchanged. Each new benchmark report includes `previous_selection`, a scoped
+offline reproduction of the ordinary client's old raw-prefix slicing, alongside
+the new destination selector. Both use identical synthetic response buffers,
+verification rules, pattern parameters, clocks and 20/10 budgets. This comparison
+adapter is confined to the offline benchmark runner, not exposed by the agent.
+
+New literal golden identities cover provider grouping, reverse ordering beyond
+240 records, past/identifier-deficient prefixes, cutoff ties and hidden untimed
+records. `oracle_identity_match` compares returned IDs to independently authored
+expected confirmed IDs. `earliest_correct` stays `null` when no match is returned
+or earlier/tied/untimed evidence prevents ordering confidence; identity agreement
+alone is not proof of an established earliest result.
+
+| Case | Previous selection | Full-buffer selection | Pattern attempts before → after | Virtual seconds before → after |
+| --- | --- | --- | --- | --- |
+| Grouped 240 records, request three | `bench-40/41/42`, valid but not earliest | `bench-0/1/2` | 3 → 3 | 1.75 → 1.75 |
+| Reverse 321 records, request one | `bench-301`, valid but not earliest | `bench-0` | 1 → 1 | 1.25 → 1.25 |
+| Forty records, first twenty past | No confirmed service | `bench-20/21/22` | 0 → 3 | 1 → 1.75 |
+| Forty records, first twenty missing run IDs | No confirmed service | `bench-20/21/22`, with twenty earlier unknowns | 0 → 3 | 1 → 1.75 |
+| Twenty-five tied services | First service; ten selected tied unknowns | Same service; fifteen tied unknowns across the buffer | 10 → 10 | 3.5 → 3.5 |
+| Untimed record outside old prefix | First service; hidden timing unknown | Same service; explicit untimed uncertainty | 1 → 1 | 1.25 → 1.25 |
+
+In the final row the old retained-window prefix appeared resolved; the new
+full-buffer assessment deliberately stays unresolved. In the missing-run row,
+correct confirmed identities coexist with unresolved earlier evidence. No global
+timetable completeness is inferred. Existing 20-case service selections and
+pattern-request counts remain unchanged on their original synthetic inputs;
+duplicate/invalid exclusions move to the new preselection stage, and omitted
+records now contribute to ordering uncertainty.
+
+Latency is modeled as one second for departure retrieval and 0.25 seconds per
+pattern HTTP attempt (or the existing scenario-specific controlled cost). Local
+full-buffer parsing/sorting costs are not modeled. Finding useful services where
+the old slice found none can increase actual pattern usage within the unchanged
+ten-request ceiling. No measured live performance improvement is claimed.
+
+`tests/test_candidate_preselection.py` adds 33 offline cases covering all requested
+selection/safety conditions, including conservation equations, malformed estimates,
+cross-boundary malformed conflicts, independent ordinary-departure behaviour,
+discarded-route enrichment avoidance, aging omitted unknowns and scoped benchmark
+adapter restoration. Existing destination tests retain their factual assertions
+while distinguishing selected-stage counters from preselection exclusions.
+Malformed destination records now produce explicit per-record uncertainty without
+discarding other usable records; ordinary response validation remains strict.
+
+Run the same validation commands:
+
+```sh
+uv run --offline --frozen pytest -q
+uv run --offline --frozen python -m benchmarks.destination --all
+uv run --offline --frozen python -m evals.multiturn --suite destination --all
+uv run --offline --frozen python -m evals.multiturn --all
+```
+
+Validation for 19C.7: **1,161 offline pytest tests pass**, including 33 new selection
+tests and six added parameterized benchmark cases. Both current and previous
+selection modes pass **26/26** independent expectations with zero fixture misses.
+The scripted destination suite passes **6/6 scenarios and 11/11 answer checks**
+using its existing versioned contracts; the basic multi-turn suite passes
+**5/5 scenarios across eight turns**. Both have zero errors or fixture misses.
+No OpenAI or live PTV requests were made. Stopping-pattern decisions, model
+instructions, conversation semantics, UI controls and historical reports remain
+unchanged.
+
+### Incomplete evidence and pattern-budget analysis (19C.8)
+
+`benchmarks/pattern_budget_cases.json` v0.1.0 is a separate, 17-case synthetic
+dataset with manually authored stop-service identities, fixed reference time and
+literal per-policy expected results. No historical dataset, fixture or scoring
+contract changes. `benchmarks/pattern_budgets.py` reuses the existing fixture
+builder, fail-closed `FixtureTransport`, controlled clock and production service.
+All policies select at most 20 candidates using unchanged preselection and
+verification. The benchmark alone passes different permitted pattern ceilings.
+
+```sh
+uv run --offline --frozen python -m benchmarks.pattern_budgets
+uv run --offline --frozen python -m benchmarks.pattern_budgets --case third_match_at_15
+uv run --offline --frozen pytest -q tests/test_incomplete_pattern_evidence.py tests/test_pattern_budget_benchmarks.py
+```
+
+Reports are saved under a new ignored
+`evals/results/pattern_budgets/<run_id>/summary.json`. There is no real-API mode.
+Each policy records selected run identities and precise timestamps, request
+attempts/fetched patterns, HTTP versus evidence failures, unknown-reason counts,
+ordering and window coverage, freshness losses, virtual duration, additional
+requests and golden-check failures. Source identifiers/route diversity never
+substitute for stopping-pattern evidence.
+
+The scenarios cover first/early fulfilment, many non-matches, third matches at
+positions 11/12/15, no matches, no extra matches through 15, earlier incomplete
+patterns, 503 failures, 240 grouped records across 12 routes, matches outside the
+selected window, two tied groups, slow requests causing expiry, and exhaustion
+of a small buffer. Incomplete synthetic cases remove the boarding sequence;
+these do not claim to reproduce the cause of any historical live incomplete data.
+
+Conditional extension is a **continuation-equivalent offline counterfactual**:
+use the ten-request result unless count remains unfulfilled and budget-skipped
+work remains; otherwise use the identical fifteen-request run. An assertion
+checks that both share the same initial pattern-request prefix. Every run uses
+the same immutable fixture hash and a clock advancing only on HTTP costs, so
+clock-read frequency cannot change the shared prefix. Costs describe retaining
+the first ten responses and continuing, not retrying the first ten. This does
+not implement a production pause/resume or second service call. A future policy
+must preserve the live cursor/cache, tie processing and freshness checks.
+
+The fourth policy is a fixed ceiling of 12: a smaller bounded increase testing
+whether two extra requests capture most count benefits.
+
+| Policy | Count fulfilled / 17 | Fulfilled with verified earliest prefix / 17 | Returned services | Pattern attempts | Extra attempts vs 10 | Controlled seconds (total / extra) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Fixed 10 | 5 | 2 | 25 | 141 | 0 | 149.75 / 0 |
+| Fixed 15 | 12 | 8 | 32 | 186 | 45 | 209.75 / 60 |
+| Conditional 10 to 15 | 12 | 7 | 32 | 179 | 38 | 208 / 58.25 |
+| Fixed 12 | 10 | 7 | 29 | 165 | 24 | 175.25 / 25.5 |
+
+Count fulfilment is independent of ordering confidence. The second column of
+results requires both fulfilment and agreement with the independent oracle prefix,
+with no earlier/tied/untimed unknowns. This is scoped to the received synthetic
+buffer; no policy proves global timetable completeness. The report additionally
+records `oracle_prefix_matches` and `earliest_match_verified_within_buffer` for
+partial-count results, and `qualified_fulfilment` for count success with unresolved
+ordering. All returned matches must satisfy the unchanged verifier.
+
+Latency is **simulated**, not measured live performance: one second for departures,
+0.25 seconds per pattern except the explicit ten-second slow/freshness scenario.
+A five-request extension costs at most 1.25 virtual seconds in ordinary cases;
+the slow case costs 50 additional seconds and loses more early services. Total
+figures include that stress case. Local parsing, real PTV latency/rate limits,
+and LLM costs are not modeled; extra HTTP attempts are the API-usage cost measure.
+
+More budget finds the third service at 11, 12 and 15, but cannot repair earlier
+incomplete evidence, failed requests, the 20-candidate boundary or absent matches.
+The conditional rule saves seven attempts relative to fixed 15 by declining to
+extend fulfilled tied groups; one 12-record tied group therefore remains unresolved
+under conditional 10, while fixed 12/15 resolves it. A 20-record tied group remains
+unresolved under every policy. Those uncertainties are preserved, not counted as
+unqualified passenger success. Synthetic case proportions are not estimates of
+the live fulfilment rate.
+
+Recommendation for 19C.9: a bounded, explicitly selectable conditional extension
+is justified for count shortfalls, rather than raising every default to 15. Keep
+an absolute 15-attempt cap, extend only with remaining budget-skipped work, reuse
+the same in-flight search/cache, and preserve warnings and freshness checks.
+Measure live request durations and the new evidence flags before promoting this
+to a default. It will improve some count shortfalls, not resolve earlier incomplete
+patterns or guarantee globally earliest results. Production remains 20/10 here.
+
+Validation: **1,214 offline pytest tests pass**, including 23 new evidence/trace
+tests and 30 budget-analysis tests. All **17/17** budget cases pass every policy's
+independent expectations; existing destination benchmarks pass **26/26** in both
+current and historical-selection modes. Scripted destination evaluation passes
+**6/6 scenarios and 11/11 turns**; basic multi-turn evaluation passes **5/5 scenarios
+across eight turns**. All have zero fixture misses. No OpenAI or live PTV requests
+were made; production decisions/defaults, prompts, UI, historical fixtures and
+saved outputs are unchanged.
+
+### Implemented conditional request policy (19C.9)
+
+The same offline benchmark command now also runs the actual `fixed10` and
+`conditional15` service policies on all 17 existing synthetic buffers:
+
+```sh
+uv run --offline --frozen python -m benchmarks.pattern_budgets
+uv run --offline --frozen pytest -q tests/test_conditional_pattern_policy.py
+```
+
+Every report retains the original `comparison` and 19C.8 counterfactual checks,
+then adds per-case `runtime_policies` and aggregate `runtime_comparison`. Original
+case/fixture definitions and saved runs are untouched. New reports use fresh run
+directories under the existing ignored results path. A separate independently
+authored `benchmarks/conditional_budget_expectations.json` defines the single
+intentional slow-case difference; it does not rewrite historical labels.
+
+| Policy | Count fulfilled / 17 | Fulfilled and earliest prefix verified / 17 | Pattern attempts | Extra vs fixed10 | Virtual seconds | Time-limit terminations | Freshness exclusions |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Runtime fixed10 | 5 | 2 | 141 | 0 | 149.75 | 0 | 1 |
+| 19C.8 conditional counterfactual | 12 | 7 | 179 | 38 | 208 | Not modeled | 2 |
+| Runtime conditional15, five-second window | 12 | 7 | 174 | 33 | 158 | 1 | 1 |
+
+Runtime conditional15 returns 32 confirmed services across the cases versus 25
+for fixed10. Fulfilment does not establish correct ordering: five fulfilled cases
+still have earlier or tied uncertainty. All identity expectations are checked
+exactly, independently of formatted destination labels. Per-case reports retain
+scheduled/estimated timestamps, platforms, run IDs, ordering confidence, unknown
+reasons, time/freshness counters and deltas from 19C.8.
+
+The third-match-at-11/12/15 cases return `bench-1`, `bench-5` and respectively
+`bench-10`/`bench-11`/`bench-14`, with 11/12/15 attempts. Earlier incomplete patterns
+or failed requests remain unknown. Filled tie groups do not open an extension
+merely to improve confidence. Matches outside the selected 20 remain undiscovered.
+
+The sole intentional change from the old conditional counterfactual is the slow
+scenario: ten initial requests cost 101 virtual seconds including board retrieval.
+The five-second issuance window is already exhausted, so no eleventh request
+starts. `bench-0` at +60 seconds has expired; `bench-1` at +120 remains upcoming.
+The service returns `bench-1`, labels ten remaining candidates `pattern_time_limit`,
+and retains the count shortfall. The old unconstrained counterfactual waited to
+151 seconds, lost both early matches and returned `bench-14` instead. This saves
+five attempts and 50 modeled seconds without returning a stale service. It does
+not make the unchanged first ten requests fast.
+
+Aggregate raw unknown-record counts are 620 for fixed10 and 587 for conditional15;
+these include intentional later skips and outside-window records, not just
+ordering-relevant uncertainty. Use each case's earlier/tied/untimed/relevant counts
+to assess passenger confidence. Latency remains controlled synthetic time, not
+observed live performance. No money or paid API cost is inferred from request
+counts.
+
+`tests/test_conditional_pattern_policy.py` adds 82 offline cases covering all
+requested policy/continuation conditions: exact fixed10 compatibility on 17 cases,
+count fulfilment and shortfalls, the 15-attempt ceiling, one departure fetch,
+cache hits and cached failures, duplicate/conflict handling, earlier unknowns,
+cutoff ties, final-expiry replenishment (including deferred ties), cancellation,
+503 failures, time exhaustion before/during extension, HTTP phase timeout values,
+sanitized timeout errors, slow in-flight overrun, invalid configuration, tool
+argument rejection, unrelated HTTP defaults and trace-only Streamlit export.
+
+The bounded diagnostic snapshot test now allows 3,500 characters for the larger
+snapshot and independently caps its new policy summary at 1,000 characters on the
+sample case; the product's existing export-size limit is unchanged. Assertions
+that model requests/results remain unchanged by tracing and exclude diagnostics
+remain intact. No factual answer checks or scoring expectations are relaxed.
+
+Validation: **1,296 offline pytest tests pass**. Both runtime policies pass all
+**17/17** independent expectations and the preserved 19C.8 comparisons still pass.
+Existing destination benchmarks pass **26/26** for current and historical-selection
+modes. Scripted destination evaluation passes **6/6 scenarios and 11/11 answers**;
+the basic multi-turn suite passes **5/5 scenarios across eight turns**. All have
+zero fixture misses and execution errors. No live OpenAI or PTV requests were
+made. Config remains fixed10 by default; no local production opt-in was enabled.
+
+### Passenger answer-quality suite (20A)
+
+`evals/answer_quality_dataset.json` v0.1.0 adds ten separate synthetic scenarios.
+It defines fixed reference time, notice bodies, departure/pattern fixture inputs,
+literal independent source facts, expected tool calls, expected notice categories,
+required caveats, prohibited claims and reviewer notes. It does not alter existing
+single-turn, conversation or destination golden datasets.
+
+`evals/answer_quality_scripts.json` v0.1.0 independently supplies scripted calls
+and hand-authored passenger answers. `evals/answer_quality.py` builds deterministic
+PTV-shaped responses using the existing synthetic fixture builder and runs the
+production agent/adapters against `FixtureTransport` and `ScriptedClient`. Each
+case has isolated conversation state, a frozen reference time and a scoped fixed10
+configuration restored after execution. There is no live-LLM or live-PTV mode.
+
+Cases cover one and multiple confirmed trains, count shortfall with an earlier
+unknown, missing estimate/platform, relevant boarding accessibility restriction,
+an uncertain associated replacement-bus notice, Southern Cross/general access
+notices omitted from a default journey answer, explicit broader notice details,
+ordinary departure boards, and a journey-focused "any disruptions?" question that
+does not automatically dump broader notices.
+
+Run:
+
+```sh
+uv run --offline --frozen python -m evals.answer_quality
+uv run --offline --frozen pytest -q tests/test_departure_notices.py tests/test_answer_quality.py
+uv run --offline --frozen pytest -q
+uv run --offline --frozen python -m evals.multiturn --suite destination --all
+uv run --offline --frozen python -m evals.multiturn --suite basic --all
+```
+
+Each new ignored `evals/results/answer_quality/<run_id>/summary.json` records the
+question/final answer, executed calls, fixture coverage and hashes, selected notice
+references/categories, source-fact assertions, answer checks and the instruction
+hash. Historical reports are never overwritten. No raw authenticated requests,
+credentials or SDK diagnostics are saved.
+
+Metrics are kept separate:
+
+| Dimension | Automated evidence and limits |
+| --- | --- |
+| Source factual correctness | Exact returned count and literal run/route/stop IDs, UTC times, platforms and delay values are compared with independently authored expectations. |
+| Answer facts/completeness | Reuse the existing corrected service-record checker for schedules, estimates, labels, platforms, requested-stop proof and complete service lists. Wrong/swapped/invented/missing facts still fail; unrecognised formats remain reviewable. A new opt-in unknown-platform check rejects invented platforms without changing historical scoring. |
+| Uncertainty | Reuse existing partial-search checks, including rejecting globally-next/exhaustive guarantees and unknown-as-non-match assertions. Missing estimate and uncertain-notice caveats are checked separately. |
+| Notice relevance | Exact golden main/additional selections validate deterministic focus rules. Narrow answer-topic checks detect routine Southern Cross paragraphs and verify that requested broader detail remains available. These phrase checks do not prove full semantic relevance. |
+| Conciseness | Record word count with a 160-word ceiling for these small fixtures. Length alone does not prove good writing or justify hiding a material warning. |
+| Unsupported claims | Narrow positive-assertion checks reject unsupported cancellations, replacement of the specific train, causal delay explanations, all-clear assertions and fabricated arrival times. These are not an exhaustive language-level guarantee. |
+
+Manual `factual_accuracy`, `grounding`, `response_relevance` and `conciseness`
+fields remain null until reviewed, alongside reviewer notes. Reuse the 0–2 rubric
+for the first three dimensions; for conciseness, 0 means essential facts obscured
+by verbosity, 1 means avoidable repetition, and 2 means compact essential facts
+and material warnings. No manual score is inferred from keyword presence or a
+correct tool execution. Factual checker statuses remain `verified`,
+`factual_mismatch` and `unrecognized_format`; presentation failures are reported
+separately rather than falsely labelling source facts incorrect.
+
+The new 71 tests cover deterministic categories, date bounds and missing data,
+requested-destination versus boarding evidence, raw-notice preservation, shared
+notice deduplication, material access and mixed-topic serious warnings, empty
+boards, source/answer correctness, multiple-service associations, unsupported
+claims, uncertain estimates/platforms, word budgets and isolated offline saving.
+Existing prompt tests now assert the intentional main/additional policy while
+retaining all raw-notice, date, association and timing assertions. No historical
+golden checks, scoring functions or fixture expectations are weakened.
+
+Validation: **1,367 offline pytest tests pass**; the new scripted suite passes
+**10/10**, destination evaluation passes **6/6 scenarios and 11/11 answers**, and
+basic multi-turn evaluation passes **5/5 scenarios across eight turns**. All have
+zero fixture misses and execution errors. Scripted prose verifies the data path
+and checker discrimination, not actual model compliance: real-model factual
+accuracy, grounding, relevance and conciseness remain unmeasured for this change.
+No live OpenAI or PTV calls were made. Search algorithms, fixed10 policy/default,
+budgets, verification, freshness, ordering, conversation semantics, UI and trace
+collection remain unchanged.
+
+### Structured presentation bridge regressions (20B.2)
+
+`tests/test_agent_presentation.py` adds 72 offline regression cases. It reuses the
+ten answer-quality fixture configurations, the original unresolved-disruption
+fixture and changed multi-turn departure snapshots. No historical fixture, golden
+expectation, model output, manual review label or scoring logic is changed.
+
+Tests compare collector-enabled and collector-omitted runs for exact answer strings,
+complete model-request content, tool outputs and HTTP match counts. They verify
+ordinary/destination roles and stop proof, supplied timestamps/wording, missing
+estimate/platform/label data, genuine zero delay, empty and partial boards, preserved
+order and unresolved associations. No source field is recovered from final Markdown.
+
+Notice tests retain relevant access and uncertain serious alerts, omit 20A broader
+notice bodies, preserve per-service relevance/association and reject unsupported
+impact/all-clear claims or broken selected-notice references. The old raw notices
+and traces remain unchanged. Snapshot serialization excludes injected raw payload,
+credential, signed-URL and trace fields; supported text is redacted. JSON round trips
+and frozen nested models are checked.
+
+Lifecycle tests cover provisional privacy before final completion, failed tools,
+ambiguous/empty/failed station searches, competing and repeated boards, later model
+errors/cancellation, malformed projection data, invalid inputs, configuration errors
+and SDK cleanup errors. A failed or ambiguous turn cannot publish its earlier board.
+Fresh collectors and independent ConversationStates stay isolated; accidental
+sequential reuse clears old snapshots and can recover on a new successful turn.
+The existing changed-board follow-up fixture proves fresh services are captured,
+not reused. Trace-free capture and existing trace content are both covered.
+
+Run:
+
+```sh
+uv run --offline --frozen pytest -q tests/test_agent_presentation.py
+uv run --offline --frozen pytest -q
+uv run --offline --frozen python -m benchmarks.destination --all
+uv run --offline --frozen python -m evals.multiturn --suite destination --all
+uv run --offline --frozen python -m evals.multiturn --suite basic --all
+uv run --offline --frozen python -m evals.answer_quality
+```
+
+Validation: **1,439 offline pytest tests pass**. Existing destination benchmarks
+pass **26/26** for current and historical-selection modes, destination evaluation
+passes **6/6 scenarios and 11/11 answers**, basic multi-turn evaluation passes
+**5/5 scenarios across eight turns**, and answer-quality evaluation passes **10/10**.
+All have zero fixture misses and execution errors. New reports use separate run
+directories; historical runs remain unchanged. No live OpenAI or PTV calls were made.
+
+Existing evaluation callers still receive strings and do not opt into presentation
+capture. Prompts, schemas, tool outputs, PTV requests, candidate/pattern budgets,
+freshness, matching, ordering, conversation semantics and Streamlit rendering are
+unchanged. The current app has no new tabs or cards and stores its existing message
+shape. These tests establish a structured data bridge, not rendered-card usability
+or a new real-LLM answer-quality measurement.

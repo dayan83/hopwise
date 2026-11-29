@@ -1,0 +1,144 @@
+{
+  "schema_version": 1,
+  "profile": "chronological_prefix_v1",
+  "base_dataset_sha256": "5622c07820dd18bc8904244b6ed0a0c97c8543a4b4db3fc18250e24bd9a219a4",
+  "notes": [
+    "Independent execution-cost labels for Increment 19C.3; original dataset, selected services, facts and answer checks remain unchanged.",
+    "A is the earliest record in the initial/Flinders fixtures and already serves Blackburn; B and C need no lookup for limit 1.",
+    "The Glen Waverley fixture requires checking A (non-match) and B (match); C is strictly later.",
+    "Count two requires checking all three records. Partial requires U (unavailable) and A (match); later B stays intentionally unknown.",
+    "Exact HTTP counts are still required; no generic permission to omit pattern requests. Historical records without the algorithm marker retain their original contract."
+  ],
+  "fixtures": {
+    "destination_fixtures/richmond_initial.json": {
+      "fixture_sha256": "fb89f9e67d9cb574bb0e3b6f4cae6503dd4eede8354ea20c8c3202f602ec36d6",
+      "limit": 1,
+      "expected_http_counts": [
+        1,
+        1,
+        1,
+        1,
+        0,
+        0
+      ],
+      "search_metadata": {
+        "pattern_requests": 1,
+        "patterns_fetched": 1,
+        "confirmed_matches": 1,
+        "confirmed_non_matches": 0,
+        "unknown_verifications": 2,
+        "patterns_verified": 1,
+        "intentionally_unchecked": 2,
+        "matches_lost_to_freshness": 0,
+        "freshness_restarts": 0,
+        "ordering_confidence": "resolved_within_window",
+        "source_coverage": "unknown",
+        "algorithm_version": "chronological_prefix_v1"
+      }
+    },
+    "destination_fixtures/flinders_changed.json": {
+      "fixture_sha256": "3f7e6b117eb80a6457d084866225b8b40d6c498ebb6823885c014aab4f342f20",
+      "limit": 1,
+      "expected_http_counts": [
+        1,
+        1,
+        1,
+        1,
+        0,
+        0
+      ],
+      "search_metadata": {
+        "pattern_requests": 1,
+        "patterns_fetched": 1,
+        "confirmed_matches": 1,
+        "confirmed_non_matches": 0,
+        "unknown_verifications": 2,
+        "patterns_verified": 1,
+        "intentionally_unchecked": 2,
+        "matches_lost_to_freshness": 0,
+        "freshness_restarts": 0,
+        "ordering_confidence": "resolved_within_window",
+        "source_coverage": "unknown",
+        "algorithm_version": "chronological_prefix_v1"
+      }
+    },
+    "destination_fixtures/richmond_destination_changed.json": {
+      "fixture_sha256": "331cd0f5af6ee6f3bc51e1d439bf50f1afa20e86df8820212ab48717ed96f6fd",
+      "limit": 1,
+      "expected_http_counts": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        0
+      ],
+      "search_metadata": {
+        "pattern_requests": 2,
+        "patterns_fetched": 2,
+        "confirmed_matches": 1,
+        "confirmed_non_matches": 1,
+        "unknown_verifications": 1,
+        "patterns_verified": 2,
+        "intentionally_unchecked": 1,
+        "matches_lost_to_freshness": 0,
+        "freshness_restarts": 0,
+        "ordering_confidence": "resolved_within_window",
+        "source_coverage": "unknown",
+        "algorithm_version": "chronological_prefix_v1"
+      }
+    },
+    "destination_fixtures/richmond_count_changed.json": {
+      "fixture_sha256": "84610cc00af13f900ebf35ce7aa6fdd43fa72e3dfb565a5cbf23ea4c3415a5d6",
+      "limit": 2,
+      "expected_http_counts": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "search_metadata": {
+        "pattern_requests": 3,
+        "patterns_fetched": 3,
+        "confirmed_matches": 2,
+        "confirmed_non_matches": 1,
+        "unknown_verifications": 0,
+        "patterns_verified": 3,
+        "intentionally_unchecked": 0,
+        "matches_lost_to_freshness": 0,
+        "freshness_restarts": 0,
+        "ordering_confidence": "resolved_within_window",
+        "source_coverage": "unknown",
+        "algorithm_version": "chronological_prefix_v1"
+      }
+    },
+    "destination_fixtures/richmond_partial.json": {
+      "fixture_sha256": "ef4c4da71568bccee3582a4124c0cb57d50efeb4b2299a39795cadbf97a30b85",
+      "limit": 1,
+      "expected_http_counts": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        0
+      ],
+      "search_metadata": {
+        "pattern_requests": 2,
+        "patterns_fetched": 1,
+        "confirmed_matches": 1,
+        "confirmed_non_matches": 0,
+        "unknown_verifications": 2,
+        "patterns_verified": 1,
+        "intentionally_unchecked": 1,
+        "matches_lost_to_freshness": 0,
+        "freshness_restarts": 0,
+        "ordering_confidence": "unresolved_within_window",
+        "source_coverage": "unknown",
+        "algorithm_version": "chronological_prefix_v1"
+      }
+    }
+  }
+}

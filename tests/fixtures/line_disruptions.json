@@ -1,0 +1,83 @@
+{
+  "scenario_id": "synthetic_belgrave_line_notices",
+  "as_of_utc": "2026-11-28T02:15:00Z",
+  "responses": [
+    {
+      "request": {"method": "GET", "path": "/v3/routes", "query": {"route_types": "0"}},
+      "response": {
+        "status_code": 200,
+        "body": {
+          "routes": [
+            {"route_id": 7301, "route_name": "Belgrave", "route_type": 0},
+            {"route_id": 7302, "route_name": "Frankston", "route_type": 0},
+            {"route_id": 7303, "route_name": "Lilydale", "route_type": 0},
+            {"route_id": 8301, "route_name": "Belgrave bus", "route_type": 2},
+            {"route_id": 8302, "route_name": "Regional train", "route_type": 3}
+          ],
+          "status": {"health": 1}
+        }
+      }
+    },
+    {
+      "request": {"method": "GET", "path": "/v3/disruptions/route/7301", "query": {}},
+      "response": {
+        "status_code": 200,
+        "body": {
+          "disruptions": {
+            "metro_train": [
+              {
+                "disruption_id": 7401,
+                "title": "Selected Belgrave services cancelled",
+                "description": "Selected services between Bayswater and Belgrave are cancelled. Check service information before travelling.",
+                "disruption_status": "Current",
+                "disruption_type": "Cancellations",
+                "from_date": "2026-11-28T00:00:00Z",
+                "to_date": "2026-11-28T04:00:00Z",
+                "last_updated": "2026-11-28T02:00:00Z",
+                "routes": [{"route_id": 7301, "route_name": "Belgrave", "route_type": 0}],
+                "stops": [{"stop_id": 9401, "stop_name": "Bayswater"}, {"stop_id": 9402, "stop_name": "Belgrave"}],
+                "url": "https://ptv.example/notices/synthetic-7401"
+              },
+              {
+                "disruption_id": 7402,
+                "title": "Planned replacement buses",
+                "description": "Buses replace trains between Ringwood and Belgrave during the stated works period.",
+                "disruption_status": "Planned",
+                "disruption_type": "Buses replace trains",
+                "from_date": "2026-11-29T11:00:00Z",
+                "to_date": "2026-11-29T17:00:00Z",
+                "routes": [{"route_id": 7301, "route_name": "Belgrave", "route_type": 0}],
+                "stops": [{"stop_id": 9403, "stop_name": "Ringwood"}, {"stop_id": 9402, "stop_name": "Belgrave"}]
+              },
+              {
+                "disruption_id": 7403,
+                "title": "Belgrave step-free access unavailable",
+                "description": "The lift to the affected platform at Belgrave is unavailable. Ask staff about accessible access before travelling.",
+                "disruption_status": "Current",
+                "disruption_type": "Accessibility",
+                "from_date": "2026-11-27T00:00:00Z",
+                "to_date": null,
+                "routes": [{"route_id": 7301, "route_name": "Belgrave", "route_type": 0}],
+                "stops": [{"stop_id": 9402, "stop_name": "Belgrave"}]
+              }
+            ],
+            "general": [
+              {"disruption_id": 7401, "routes": [{"route_id": 7301, "route_name": "Belgrave", "route_type": 0}]},
+              {
+                "disruption_id": 7404,
+                "title": "Southern Cross lift maintenance",
+                "description": "A lift at Southern Cross is under maintenance.",
+                "disruption_status": "Current",
+                "routes": [{"route_id": 7302, "route_name": "Frankston", "route_type": 0}],
+                "stops": [{"stop_id": 9499, "stop_name": "Southern Cross"}]
+              },
+              {"disruption_id": 7405, "title": "Station accessibility information", "description": "Follow local accessibility signs; affected route information is unavailable."}
+            ],
+            "metro_tram": [{"disruption_id": 7499, "title": "Unrelated tram works"}]
+          },
+          "status": {"health": 1}
+        }
+      }
+    }
+  ]
+}

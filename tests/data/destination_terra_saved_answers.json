@@ -1,0 +1,72 @@
+{
+  "source_run_id": "20261128T004602Z_43e0ca9bf1a2",
+  "description": "Sanitized saved Terra answers for offline recognition regressions; original outputs are preserved.",
+  "answers": [
+    {
+      "scenario_id": "single_turn_destination",
+      "turn_id": "1",
+      "question": "Next train from Richmond to Blackburn?",
+      "answer": "The next confirmed train from **Richmond to Blackburn** is the Ringwood-bound service from **platform 9**.\n\nEstimated departure: 2026-11-28 09:58:30 AEDT; scheduled departure: 2026-11-28 09:58:00 AEDT. Estimate is close to the schedule; timing may change.\n\nThis is the earliest confirmed match among the services inspected."
+    },
+    {
+      "scenario_id": "change_origin_retain_destination",
+      "turn_id": "1",
+      "question": "Next train from Richmond to Blackburn?",
+      "answer": "The next confirmed train from **Richmond to Blackburn** is the Ringwood service from **platform 9**.\n\nEstimated departure: 2026-11-28 09:58:30 AEDT; scheduled departure: 2026-11-28 09:58:00 AEDT. Estimate is close to the schedule; timing may change.\n\nThis is the earliest confirmed match among the candidates inspected."
+    },
+    {
+      "scenario_id": "change_origin_retain_destination",
+      "turn_id": "2",
+      "question": "What about from Flinders Street instead?",
+      "answer": "**Flinders Street to Blackburn:** The next confirmed train in the inspected departures is the Ringwood service from **platform 3**.\n\nEstimated departure: 2026-11-28 10:01:30 AEDT; scheduled departure: 2026-11-28 10:01:00 AEDT. Estimate is close to the schedule; timing may change.\n\nNo associated disruption notices were returned for this service."
+    },
+    {
+      "scenario_id": "change_destination_retain_origin",
+      "turn_id": "1",
+      "question": "Next train from Richmond to Blackburn?",
+      "answer": "The next confirmed train from **Richmond to Blackburn** is the Ringwood-bound service from **platform 9**.\n\nEstimated departure: 2026-11-28 09:58:30 AEDT; scheduled departure: 2026-11-28 09:58:00 AEDT. Estimate is close to the schedule; timing may change.\n\nThis is the earliest confirmed match among the services inspected."
+    },
+    {
+      "scenario_id": "change_destination_retain_origin",
+      "turn_id": "2",
+      "question": "What about to Glen Waverley instead?",
+      "answer": "**Richmond to Glen Waverley:** Estimated departure: 2026-11-28 10:01:00 AEDT; scheduled departure: 2026-11-28 10:01:00 AEDT. Platform 6.\n\nThe estimate matches the schedule; this is not a guarantee of on-time operation. This is the confirmed match within the three candidate services inspected."
+    },
+    {
+      "scenario_id": "destination_count_followup",
+      "turn_id": "1",
+      "question": "Next train from Richmond to Blackburn?",
+      "answer": "The next confirmed train from **Richmond to Blackburn** is the Ringwood-bound service from **platform 9**.\n\nEstimated departure: 2026-11-28 09:58:30 AEDT; scheduled departure: 2026-11-28 09:58:00 AEDT. Estimate is close to the schedule; timing may change.\n\nThis is the earliest confirmed match among the candidates inspected."
+    },
+    {
+      "scenario_id": "destination_count_followup",
+      "turn_id": "2",
+      "question": "Just the next two, please.",
+      "answer": "**Richmond to Blackburn** — two confirmed services in the inspected departures:\n\n1. **Estimated departure: 2026-11-28 10:00:00 AEDT; scheduled departure: 2026-11-28 09:59:00 AEDT.** Platform 8, train terminates at Ringwood. About 1 minute late (estimated).\n2. **Scheduled departure: 2026-11-28 10:04:00 AEDT; real-time estimate unavailable.** Platform 11, train terminates at Ringwood. Timing comparison unavailable: a scheduled time or real-time estimate is missing.\n\nThese are ordered within the candidates inspected, not a guarantee of the next two across all services. No notices were returned for these departures."
+    },
+    {
+      "scenario_id": "return_to_general_departures",
+      "turn_id": "1",
+      "question": "Next train from Richmond to Blackburn?",
+      "answer": "The next confirmed train from **Richmond to Blackburn** is the Ringwood service from **platform 9**.\n\nEstimated departure: 2026-11-28 09:58:30 AEDT; scheduled departure: 2026-11-28 09:58:00 AEDT. Estimate is close to the schedule; timing may change.\n\nThis is the earliest confirmed match among the services inspected."
+    },
+    {
+      "scenario_id": "return_to_general_departures",
+      "turn_id": "2",
+      "question": "Show me the next three trains from Richmond",
+      "answer": "The next three departures from **Richmond** are:\n\n1. **Ringwood**, platform 8 — Estimated departure: 2026-11-28 10:00:30 AEDT; scheduled departure: 2026-11-28 10:00:00 AEDT. Estimate is close to the schedule; timing may change.\n2. **Glen Waverley**, platform 7 — Estimated departure: 2026-11-28 10:02:00 AEDT; scheduled departure: 2026-11-28 10:02:00 AEDT. The estimate matches the schedule; this is not a guarantee of on-time operation.\n3. **Ringwood**, platform 10 — Estimated departure: 2026-11-28 10:07:00 AEDT; scheduled departure: 2026-11-28 10:05:00 AEDT. About 2 minutes late (estimated).\n\nNo disruption notices were returned for these departures."
+    },
+    {
+      "scenario_id": "return_to_general_departures",
+      "turn_id": "3",
+      "question": "Just the next two",
+      "answer": "The next two trains from **Richmond** are:\n\n1. **Ringwood**, platform 4. Estimated departure: 2026-11-28 10:02:00 AEDT; scheduled departure: 2026-11-28 10:01:00 AEDT. About 1 minute late (estimated).\n2. **Glen Waverley**, platform 8. Estimated departure: 2026-11-28 10:03:00 AEDT; scheduled departure: 2026-11-28 10:03:00 AEDT. The estimate matches the schedule; this is not a guarantee of on-time operation.\n\nNo disruption notices were returned for these departures."
+    },
+    {
+      "scenario_id": "partial_destination_verification",
+      "turn_id": "1",
+      "question": "Next train from Richmond to Blackburn?",
+      "answer": "The earliest **confirmed** train from Richmond stopping at Blackburn is:\n\n- **Estimated departure: 2026-11-28 10:03:00 AEDT; scheduled departure: 2026-11-28 10:02:00 AEDT.**\n- Platform 10, towards Ringwood. About 1 minute late (estimated).\n\nThe search was partial: one candidate’s stopping pattern could not be verified, so an earlier train may also stop at Blackburn."
+    }
+  ]
+}

@@ -1,0 +1,72 @@
+{
+  "scenario_id": "synthetic_frankston_relevance_19b",
+  "as_of_utc": "2026-11-28T04:00:00Z",
+  "responses": [
+    {
+      "request": {"method": "GET", "path": "/v3/routes", "query": {"route_types": "0"}},
+      "response": {"status_code": 200, "body": {"routes": [
+        {"route_id": 8901, "route_name": "Frankston", "route_type": 0},
+        {"route_id": 8902, "route_name": "Stony Point", "route_type": 0},
+        {"route_id": 8903, "route_name": "Belgrave", "route_type": 0},
+        {"route_id": 8904, "route_name": "Lilydale", "route_type": 0}
+      ], "status": {"health": 1}}}
+    },
+    {
+      "request": {"method": "GET", "path": "/v3/disruptions/route/8901", "query": {}},
+      "response": {"status_code": 200, "body": {"disruptions": {
+        "metro_train": [
+          {"disruption_id": 8101, "title": "Frankston: selected services cancelled",
+           "description": "Selected Frankston services are cancelled during the reported period. This is not a statement that all trains are cancelled.",
+           "disruption_status": "Current", "disruption_type": "Cancellations",
+           "from_date": "2026-11-28T03:30:00Z", "to_date": "2026-11-28T05:00:00Z",
+           "routes": [{"route_id": 8901, "route_name": "Frankston", "route_type": 0}],
+           "url": "https://ptv.example/notices/synthetic-8101"},
+          {"disruption_id": 8102, "title": "Frankston: 1:29 pm service cancelled",
+           "description": "The notice describes the 1:29 pm citybound train. Its reported notice window ends at 2:30 pm.",
+           "disruption_status": "Current", "disruption_type": "Cancellations",
+           "from_date": "2026-11-28T02:29:00Z", "to_date": "2026-11-28T03:30:00Z",
+           "routes": [{"route_id": 8901, "route_name": "Frankston", "route_type": 0}]},
+          {"disruption_id": 8103, "title": "Frankston: planned replacement buses",
+           "description": "Buses replace trains between Mordialloc and Frankston in the stated overnight works period.",
+           "disruption_status": "Planned", "disruption_type": "Buses replace trains",
+           "from_date": "2026-11-29T11:00:00Z", "to_date": "2026-11-29T17:00:00Z",
+           "routes": [{"route_id": 8901, "route_name": "Frankston", "route_type": 0}],
+           "stops": [{"stop_id": 9801, "stop_name": "Frankston"}, {"stop_id": 9804, "stop_name": "Mordialloc"}]},
+          {"disruption_id": 8104, "title": "Stony Point: replacement buses",
+           "description": "Replacement buses are reported for Stony Point services. Frankston is also listed in the route associations.",
+           "disruption_status": "Current", "disruption_type": "Buses replace trains",
+           "from_date": "2026-11-28T03:00:00Z", "to_date": "2026-11-28T05:00:00Z",
+           "routes": [{"route_id": 8901, "route_name": "Frankston", "route_type": 0}, {"route_id": 8902, "route_name": "Stony Point", "route_type": 0}],
+           "stops": [{"stop_id": 9802, "stop_name": "Stony Point"}]},
+          {"disruption_id": 8106, "title": "Frankston: step-free access unavailable",
+           "description": "Step-free access to the affected platform is unavailable. Ask station staff about accessible access before travelling.",
+           "disruption_status": "Current", "disruption_type": "Accessibility",
+           "from_date": "2026-11-28T03:00:00Z", "to_date": "2026-11-28T06:00:00Z",
+           "routes": [{"route_id": 8901, "route_name": "Frankston", "route_type": 0}],
+           "stops": [{"stop_id": 9801, "stop_name": "Frankston"}]},
+          {"disruption_id": 8107, "title": "Frankston: service changes",
+           "description": "Services are altered; reliable start and end timestamps are not supplied.",
+           "disruption_status": "Current", "disruption_type": "Service alteration",
+           "routes": [{"route_id": 8901, "route_name": "Frankston", "route_type": 0}]},
+          {"disruption_id": 8109, "title": "Frankston: replacement buses",
+           "description": "Buses replace trains between the affected stations during the reported period.",
+           "disruption_status": "Current", "disruption_type": "Buses replace trains",
+           "from_date": "2026-11-28T03:00:00Z", "to_date": "2026-11-28T05:00:00Z",
+           "routes": [{"route_id": 8901, "route_name": "Frankston", "route_type": 0}]}
+        ],
+        "general": [
+          {"disruption_id": 8101, "routes": [{"route_id": 8901, "route_name": "Frankston", "route_type": 0}]},
+          {"disruption_id": 8105, "title": "Southern Cross lift and escalator maintenance",
+           "description": "Maintenance is planned at Southern Cross. Step-free access remains available; follow station signs.",
+           "disruption_status": "Current", "disruption_type": "Station access",
+           "from_date": "2026-11-25T00:00:00Z", "to_date": "2026-12-15T00:00:00Z",
+           "routes": [{"route_id": 8901, "route_name": "Frankston", "route_type": 0}, {"route_id": 8902, "route_name": "Stony Point", "route_type": 0}, {"route_id": 8903, "route_name": "Belgrave", "route_type": 0}, {"route_id": 8904, "route_name": "Lilydale", "route_type": 0}],
+           "stops": [{"stop_id": 9803, "stop_name": "Southern Cross"}]},
+          {"disruption_id": 8108, "title": "Important accessibility restriction",
+           "description": "No step-free access is available at the affected station. The route, station identity and timing have not been supplied.",
+           "disruption_status": "Current", "disruption_type": "Accessibility"}
+        ]
+      }, "status": {"health": 1}}}
+    }
+  ]
+}

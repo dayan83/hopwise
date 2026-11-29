@@ -1,4 +1,4 @@
-"""Two validated adapters exposing existing Hopwise functions to the LLM."""
+"""Validated adapters exposing existing Hopwise functions to the LLM."""
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -11,7 +11,13 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
 import departure_service
-from departure_presentation import passenger_delay_description
+import destination_service
+import line_disruption_service
+from conversation import resolve_station
+from destination_policy import DestinationRequestPolicy
+from departure_notices import select_departure_notices
+from departure_presentation import (departure_time_description, passenger_delay_description,
+                                   passenger_search_description)
 import ptv
 from models import Departure, DepartureBoard, Disruption
 
@@ -36,6 +42,27 @@ class DeparturesArguments(ToolArguments):
     limit: int = Field(ge=1, le=10)
 
 
+class DestinationDeparturesArguments(ToolArguments):
+    origin_stop_id: int = Field(ge=1)
+    destination_stop_id: int = Field(ge=1)
+    limit: int = Field(default=3, ge=1, le=10)
+
+
+class LineDisruptionsArguments(ToolArguments):
+    line_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=100)]
+
+    @field_validator("line_name")
+    @classmethod
+    def reject_invalid_names(cls, value):
+        if value.isnumeric() or any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise ValueError("Use a train line name, not an identifier")
+        return value
+
+
+DESTINATION_CANDIDATE_LIMIT = 20
+DESTINATION_PATTERN_REQUEST_LIMIT = 10
+
+
 @dataclass
 class ToolContext:
     """Per-question provenance and server-side dependencies, never sent to the LLM."""
@@ -43,6 +70,9 @@ class ToolContext:
     known_stop_ids: set[int] = field(default_factory=set)
     config: ptv.PTVConfig | None = field(default=None, repr=False)
     transport: httpx.BaseTransport | None = field(default=None, repr=False)
+    resolved_stations: dict[int, dict] = field(default_factory=dict)
+    selected_station: dict | None = None
+    destination_search_diagnostics: dict | None = field(default=None, repr=False)
 
 
 def _error(code: str, message: str) -> dict:
@@ -50,10 +80,18 @@ def _error(code: str, message: str) -> dict:
 
 
 def _search_stations(arguments: SearchStationsArguments, context: ToolContext) -> dict:
+    context.selected_station = None
     stations = ptv.search_stations(arguments.query, context.config, transport=context.transport)
     if any(type(station["stop_id"]) is not int or station["stop_id"] < 1 for station in stations):
         raise ValueError("Invalid station identifier in search response")
-    context.known_stop_ids.update(station["stop_id"] for station in stations)
+    selected = resolve_station(arguments.query, stations)
+    context.selected_station = selected
+    if selected is None:
+        context.known_stop_ids.clear()
+        context.resolved_stations.clear()
+    else:
+        context.known_stop_ids.add(selected["stop_id"])
+        context.resolved_stations[selected["stop_id"]] = dict(selected)
     return {"ok": True, "stations": stations}
 
 
@@ -71,20 +109,18 @@ def _notice_output(notice: Disruption, melbourne: ZoneInfo, *, boarding_stop_id:
     return result
 
 
-def _board_output(board: DepartureBoard) -> dict:
+def _board_output(board: DepartureBoard, *, reference_time: datetime, destination_stop_id=None) -> dict:
     melbourne = ZoneInfo("Australia/Melbourne")
     result = board.model_dump(mode="json")
     for item, entry in zip(result["departures"], board.departures, strict=True):
         departure = entry.departure
+        service_destination = (departure.destination_name or "").strip()
+        item["departure"]["service_label"] = f"{service_destination} service" if service_destination else None
         item["departure"]["scheduled_local"] = _local(departure.scheduled_departure_utc, melbourne)
         item["departure"]["estimated_local"] = _local(departure.estimated_departure_utc, melbourne)
-        scheduled = item["departure"]["scheduled_local"] or "unavailable"
-        estimated = item["departure"]["estimated_local"]
-        item["departure"]["departure_time_description"] = (
-            f"Estimated departure: {estimated}; scheduled departure: {scheduled}."
-            if estimated is not None else
-            f"Scheduled departure: {scheduled}; real-time estimate unavailable."
-        )
+        item["departure"]["departure_time_description"] = departure_time_description(
+            departure.scheduled_departure_utc, departure.estimated_departure_utc,
+            reference_time=reference_time)
         delay = departure_service.departure_delay(departure)
         item["departure"]["delay_seconds"] = delay.total_seconds() if delay is not None else None
         item["departure"].update(departure_service.interpret_delay(item["departure"]["delay_seconds"]))
@@ -100,6 +136,7 @@ def _board_output(board: DepartureBoard) -> dict:
         str(route_id): [_notice_output(notice, melbourne, boarding_stop_id=board.stop_id)
                         for notice in notices]
         for route_id, notices in board.route_notices.items()}
+    result["passenger_notice_selection"] = select_departure_notices(board, destination_stop_id=destination_stop_id)
     return result
 
 
@@ -108,21 +145,86 @@ def _get_departures(arguments: DeparturesArguments, context: ToolContext) -> dic
         return _error("unverified_stop_id", "Use a stop_id returned by a successful station search in this question.")
     board = departure_service.get_departures_with_disruptions(
         arguments.stop_id, max_results=arguments.limit, config=context.config, transport=context.transport)
-    return {"ok": True, "timezone": "Australia/Melbourne", "board": _board_output(board),
-            "retrieved_at_utc": datetime.now(timezone.utc).isoformat()}
+    retrieved = datetime.now(timezone.utc)
+    return {"ok": True, "timezone": "Australia/Melbourne", "board": _board_output(board, reference_time=retrieved),
+            "retrieved_at_utc": retrieved.isoformat()}
 
 
-# The model can request only these two adapters; names are never evaluated as Python.
+def _get_departures_to_destination(arguments: DestinationDeparturesArguments, context: ToolContext) -> dict:
+    if arguments.origin_stop_id not in context.resolved_stations:
+        return _error("unverified_origin_stop_id", "Resolve an unambiguous origin with search_stations in this question.")
+    if arguments.destination_stop_id not in context.resolved_stations:
+        return _error("unverified_destination_stop_id", "Resolve an unambiguous destination with search_stations in this question.")
+    result = destination_service.get_departures_to_destination(
+        arguments.origin_stop_id, arguments.destination_stop_id, limit=arguments.limit,
+        candidate_limit=DESTINATION_CANDIDATE_LIMIT, max_pattern_requests=DESTINATION_PATTERN_REQUEST_LIMIT,
+        request_policy=DestinationRequestPolicy.from_env(),
+        config=context.config, transport=context.transport, clock=lambda: datetime.now(timezone.utc))
+    context.destination_search_diagnostics = result.diagnostics.model_dump(mode="json")
+    output = {"ok": result.status != "unavailable", "timezone": "Australia/Melbourne",
+              "origin": dict(context.resolved_stations[arguments.origin_stop_id]),
+              "destination": dict(context.resolved_stations[arguments.destination_stop_id]),
+              "limit": arguments.limit, "status": result.status, "reason": result.reason,
+              "search_metadata": result.metadata.model_dump(mode="json"),
+              "checked_at_utc": result.checked_at_utc.isoformat(),
+              "ordering_scope": "confirmed_matches_within_inspected_candidates"}
+    # origin/destination are passenger selections. Nested departure.destination_name
+    # remains the PTV run label; it never supplies the stopping-pattern evidence.
+    if result.status == "unavailable":
+        output.update(_error("data_unavailable", "PTV departure data could not be retrieved; this is not a successful empty search."))
+        return output
+    # Reuse the established time/delay/notice serializer, with confirmed matches
+    # only. The full candidate list and stopping patterns never enter the prompt.
+    output["board"] = _board_output(DepartureBoard(
+        stop_id=arguments.origin_stop_id, departures=result.matches,
+        contextual_notices=result.contextual_notices, route_notices=result.route_notices),
+        reference_time=result.checked_at_utc, destination_stop_id=arguments.destination_stop_id)
+    output["passenger_search_description"] = passenger_search_description(
+        unknown_count=result.metadata.unknown_verifications + result.metadata.outside_selection_unknowns,
+        limit_reached=result.metadata.search_limit_reached,
+        returned_count=len(result.matches), requested_count=arguments.limit,
+        ordering=result.diagnostics.ordering, source_coverage=result.metadata.source_coverage)
+    return output
+
+
+def _get_line_disruptions(arguments: LineDisruptionsArguments, context: ToolContext) -> dict:
+    result = line_disruption_service.get_line_disruptions(arguments.line_name, config=context.config,
+        transport=context.transport, clock=lambda: datetime.now(timezone.utc))
+    output = {"ok": True, "timezone": "Australia/Melbourne", **result.model_dump(mode="json")}
+    melbourne = ZoneInfo("Australia/Melbourne")
+    output["retrieved_at_local"] = _local(result.retrieved_at_utc, melbourne)
+    for item, entry in zip(output["notices"], result.notices, strict=True):
+        for name in ("from_date", "to_date", "last_updated"):
+            item["disruption"][name + "_local"] = _local(getattr(entry.disruption, name), melbourne)
+    return output
+
+
+# Only allowlisted adapters can run; names are never evaluated as Python.
 _TOOLS = MappingProxyType({
     "search_stations": (SearchStationsArguments, _search_stations,
         "Find Melbourne metropolitan train stations by name. Use the returned names, suburbs and stop IDs to select a station."),
     "get_departures_with_disruptions": (DeparturesArguments, _get_departures,
         "Get upcoming trains and ID-associated disruption notices for a stop returned by search_stations. Use limit=5 unless another count is requested."),
+    "get_departures_to_destination": (DestinationDeparturesArguments, _get_departures_to_destination,
+        "Get confirmed upcoming services from an unambiguously searched origin to an unambiguously searched destination. Use limit=3 unless another count is requested. Searches and API work are bounded; unknown services are not non-matches."),
+    "get_line_disruptions": (LineDisruptionsArguments, _get_line_disruptions,
+        "Resolve a named Melbourne metropolitan train line and retrieve its route-level disruption notices. Use for line disruptions, cancellations or what is happening on a line. No departure station or route ID is required."),
 })
+
+
+def _strict_schema(arguments):
+    schema = arguments.model_json_schema()
+    # Responses strict schemas require explicit fields, including default counts.
+    # Python callers may omit the new tool's count; validation then supplies 3.
+    schema["required"] = list(schema["properties"])
+    for definition in schema["properties"].values():
+        definition.pop("default", None)
+    return schema
+
 
 TOOL_DEFINITIONS = [
     {"type": "function", "name": name, "description": description, "strict": True,
-     "parameters": arguments.model_json_schema()}
+     "parameters": _strict_schema(arguments)}
     for name, (arguments, _, description) in _TOOLS.items()
 ]
 
@@ -134,21 +236,30 @@ def execute_tool(name: str, arguments_json: str, context: ToolContext, *,
     The optional observer receives validated arguments (None for rejected input)
     and the existing result. It never receives raw invalid arguments or errors.
     """
+    context.destination_search_diagnostics = None
     def finish(result, arguments=None):
         if on_result is not None:
             on_result(arguments.model_dump() if arguments is not None else None, result)
         return result
 
     if not isinstance(name, str) or name not in _TOOLS:
-        return finish(_error("unknown_tool", "That tool is not available. Use one of the two declared tools."))
+        return finish(_error("unknown_tool", "That tool is not available. Use a declared tool."))
     arguments_model, handler, _ = _TOOLS[name]
     try:
         arguments = arguments_model.model_validate_json(arguments_json)
     except ValidationError:
-        return finish(_error("invalid_arguments", "Arguments must follow the tool schema: a station name, or a positive stop_id and integer limit from 1 to 10."))
+        if name == "search_stations":
+            context.resolved_stations.clear()
+            context.selected_station = None
+            context.known_stop_ids.clear()
+        return finish(_error("invalid_arguments", "Arguments must follow the tool schema: station or line names, positive searched stop IDs and an integer limit from 1 to 10."))
     try:
         result = handler(arguments, context)
     except (ptv.PTVRequestError, ValueError, ZoneInfoNotFoundError):
+        if name == "search_stations":
+            context.resolved_stations.clear()
+            context.selected_station = None
+            context.known_stop_ids.clear()
         # Never forward exception text, which may contain credentials or signed URLs.
         result = _error("data_unavailable", "PTV data could not be retrieved. Check server configuration or try again later.")
     return finish(result, arguments)

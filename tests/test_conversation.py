@@ -146,7 +146,7 @@ def test_ambiguous_search_stops_for_clarification_without_using_old_station():
                              conversation=state, trace=trace, ptv_config=fixture.config, ptv_transport=fixture)
     assert "Which station" in answer
     assert all(name in answer for name in ("Richmond", "East Richmond", "West Richmond"))
-    assert state.station_name is None
+    assert state.preferences() == {"station_name": "Glen Waverley", "departure_limit": 2}
     assert len(client.requests) == len(trace.tool_calls) == 1
     assert trace.status == "completed"
     fixture.assert_all_used()
@@ -253,12 +253,12 @@ def test_model_cannot_finish_with_departure_claims_after_only_a_station_search()
     assert fixture.match_counts == (1, 0)
 
 
-def test_unknown_station_clears_previous_station_instead_of_silently_falling_back():
+def test_unknown_station_preserves_validated_preferences_without_silently_falling_back():
     state = ConversationState("Richmond", 2)
     fixture = FixtureTransport(fixture_data("unknown_station_xyzabc"))
     client = ScriptedClient([tool("search_stations", {"query": "XYZABC"}, "search")])
     answer = answer_question("And from XYZABC?", client=client, model="test", conversation=state,
                              ptv_config=fixture.config, ptv_transport=fixture)
     assert "No matching stations" in answer
-    assert state.station_name is None
+    assert state.preferences() == {"station_name": "Richmond", "departure_limit": 2}
     fixture.assert_all_used()

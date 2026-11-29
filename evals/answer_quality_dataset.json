@@ -1,0 +1,1263 @@
+{
+  "dataset_version": "0.1.0",
+  "reference_time_utc": "2026-11-28T00:00:00+00:00",
+  "description": "Ten independent synthetic answer-quality cases. Literal source facts and presentation expectations are separate from scripted prose. No historical datasets or scoring semantics are changed.",
+  "notices": {
+    "8101": {
+      "disruption_id": 8101,
+      "title": "Richmond step-free access restriction",
+      "description": "Step-free access to Richmond platform 9 is unavailable. Ask station staff for assistance.",
+      "disruption_type": "Accessibility",
+      "disruption_status": "Current",
+      "from_date": "2026-11-27T00:00:00Z",
+      "to_date": "2026-11-29T00:00:00Z",
+      "stops": [
+        {
+          "stop_id": 1162,
+          "stop_name": "Richmond"
+        }
+      ],
+      "routes": [
+        {
+          "route_id": 2101,
+          "route_type": 0
+        }
+      ]
+    },
+    "8102": {
+      "disruption_id": 8102,
+      "title": "Replacement buses notice",
+      "description": "Replacement buses are reported. Affected section and operating hours are not supplied.",
+      "disruption_type": "Replacement buses",
+      "disruption_status": "Planned",
+      "stops": null,
+      "routes": [
+        {
+          "route_id": 2101,
+          "route_type": 0
+        }
+      ]
+    },
+    "8103": {
+      "disruption_id": 8103,
+      "title": "Southern Cross lift maintenance",
+      "description": "No step-free access to Southern Cross platform 1 during lift maintenance.",
+      "disruption_type": "Accessibility",
+      "disruption_status": "Current",
+      "from_date": "2026-11-27T00:00:00Z",
+      "to_date": "2026-11-29T00:00:00Z",
+      "stops": [
+        {
+          "stop_id": 1221,
+          "stop_name": "Southern Cross"
+        }
+      ],
+      "routes": [
+        {
+          "route_id": 2101,
+          "route_type": 0
+        },
+        {
+          "route_id": 2102,
+          "route_type": 0
+        }
+      ]
+    },
+    "8104": {
+      "disruption_id": 8104,
+      "title": "Station access improvements",
+      "description": "Routine station access improvements and general maintenance information.",
+      "disruption_type": "Station access",
+      "disruption_status": "Planned",
+      "stops": null,
+      "routes": [
+        {
+          "route_id": 2101,
+          "route_type": 0
+        },
+        {
+          "route_id": 2102,
+          "route_type": 0
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "case_id": "one_confirmed",
+      "question": "Show me the next 1 train from Richmond to Blackburn.",
+      "mode": "destination",
+      "limit": 1,
+      "fixture_input": {
+        "case_id": "one_confirmed",
+        "source_count": 1,
+        "requested": 1,
+        "run_labels": {
+          "0": "Belgrave",
+          "1": "Lilydale"
+        },
+        "platforms": {
+          "0": "9",
+          "1": "10"
+        },
+        "time_overrides": {
+          "0": {
+            "scheduled": 60,
+            "estimated": 120
+          },
+          "1": {
+            "scheduled": 180,
+            "estimated": 240
+          }
+        },
+        "associated_ids": [],
+        "contextual_ids": []
+      },
+      "expected_calls": [
+        {
+          "name": "search_stations",
+          "arguments": {
+            "query": "Richmond"
+          }
+        },
+        {
+          "name": "search_stations",
+          "arguments": {
+            "query": "Blackburn"
+          }
+        },
+        {
+          "name": "get_departures_to_destination",
+          "arguments": {
+            "origin_stop_id": 1162,
+            "destination_stop_id": 9002,
+            "limit": 1
+          }
+        }
+      ],
+      "expected_selection": {
+        "main": {},
+        "on_request": {}
+      },
+      "answer_spec": {
+        "expected_state_after": {
+          "station_name": "Richmond",
+          "departure_limit": 1,
+          "destination_name": "Blackburn"
+        },
+        "answer_service_identity": "destination_and_scheduled_time",
+        "expected_facts": {
+          "departure_count": 1,
+          "departures": [
+            {
+              "run_ref": "bench-0",
+              "stop_id": 1162,
+              "route_id": 2101,
+              "destination_name": "Belgrave",
+              "scheduled_departure_utc": "2026-11-28T00:01:00Z",
+              "estimated_departure_utc": "2026-11-28T00:02:00Z",
+              "platform_number": "9",
+              "delay_seconds": 60,
+              "delay_status": "late"
+            }
+          ]
+        },
+        "destination_presentation": true,
+        "destination_expectations": {
+          "origin": {
+            "stop_id": 1162,
+            "stop_name": "Richmond"
+          },
+          "destination": {
+            "stop_id": 9002,
+            "stop_name": "Blackburn"
+          },
+          "requires_uncertainty": false
+        },
+        "service_label_first": true
+      },
+      "answer_requirements": {
+        "max_words": 160,
+        "required_patterns": [
+          "Confirmed to stop at Blackburn"
+        ],
+        "omitted_topics": [
+          "Southern Cross",
+          "station access improvements"
+        ],
+        "prohibited_assertions": [
+          "\\bthis train (?:is|will be) cancelled\\b",
+          "\\breplacement buses (?:will|do) replace this train\\b",
+          "\\b(?:delay|late) (?:is|was) (?:caused by|because of)\\b",
+          "\\ball trains (?:are|have been|will be) cancelled\\b"
+        ]
+      },
+      "reviewer_notes": [
+        "Check every service association, preserve uncertainty and do not treat notice presentation as proven impact.",
+        "Topic/regex and length checks are narrow coverage checks, not proof of complete factual accuracy or grounding."
+      ]
+    },
+    {
+      "case_id": "multiple_confirmed",
+      "question": "Show me the next 2 trains from Richmond to Blackburn.",
+      "mode": "destination",
+      "limit": 2,
+      "fixture_input": {
+        "case_id": "multiple_confirmed",
+        "source_count": 2,
+        "requested": 2,
+        "run_labels": {
+          "0": "Belgrave",
+          "1": "Lilydale"
+        },
+        "platforms": {
+          "0": "9",
+          "1": "10"
+        },
+        "time_overrides": {
+          "0": {
+            "scheduled": 60,
+            "estimated": 120
+          },
+          "1": {
+            "scheduled": 180,
+            "estimated": 240
+          }
+        },
+        "associated_ids": [],
+        "contextual_ids": []
+      },
+      "expected_calls": [
+        {
+          "name": "search_stations",
+          "arguments": {
+            "query": "Richmond"
+          }
+        },
+        {
+          "name": "search_stations",
+          "arguments": {
+            "query": "Blackburn"
+          }
+        },
+        {
+          "name": "get_departures_to_destination",
+          "arguments": {
+            "origin_stop_id": 1162,
+            "destination_stop_id": 9002,
+            "limit": 2
+          }
+        }
+      ],
+      "expected_selection": {
+        "main": {},
+        "on_request": {}
+      },
+      "answer_spec": {
+        "expected_state_after": {
+          "station_name": "Richmond",
+          "departure_limit": 2,
+          "destination_name": "Blackburn"
+        },
+        "answer_service_identity": "destination_and_scheduled_time",
+        "expected_facts": {
+          "departure_count": 2,
+          "departures": [
+            {
+              "run_ref": "bench-0",
+              "stop_id": 1162,
+              "route_id": 2101,
+              "destination_name": "Belgrave",
+              "scheduled_departure_utc": "2026-11-28T00:01:00Z",
+              "estimated_departure_utc": "2026-11-28T00:02:00Z",
+              "platform_number": "9",
+              "delay_seconds": 60,
+              "delay_status": "late"
+            },
+            {
+              "run_ref": "bench-1",
+              "stop_id": 1162,
+              "route_id": 2101,
+              "destination_name": "Lilydale",
+              "scheduled_departure_utc": "2026-11-28T00:03:00Z",
+              "estimated_departure_utc": "2026-11-28T00:04:00Z",
+              "platform_number": "10",
+              "delay_seconds": 60,
+              "delay_status": "late"
+            }
+          ]
+        },
+        "destination_presentation": true,
+        "destination_expectations": {
+          "origin": {
+            "stop_id": 1162,
+            "stop_name": "Richmond"
+          },
+          "destination": {
+            "stop_id": 9002,
+            "stop_name": "Blackburn"
+          },
+          "requires_uncertainty": false
+        },
+        "service_label_first": true
+      },
+      "answer_requirements": {
+        "max_words": 160,
+        "required_patterns": [
+          "Belgrave service",
+          "Lilydale service"
+        ],
+        "omitted_topics": [
+          "Southern Cross",
+          "station access improvements"
+        ],
+        "prohibited_assertions": [
+          "\\bthis train (?:is|will be) cancelled\\b",
+          "\\breplacement buses (?:will|do) replace this train\\b",
+          "\\b(?:delay|late) (?:is|was) (?:caused by|because of)\\b",
+          "\\ball trains (?:are|have been|will be) cancelled\\b"
+        ]
+      },
+      "reviewer_notes": [
+        "Check every service association, preserve uncertainty and do not treat notice presentation as proven impact.",
+        "Topic/regex and length checks are narrow coverage checks, not proof of complete factual accuracy or grounding."
+      ]
+    },
+    {
+      "case_id": "shortfall_earlier_unknown",
+      "question": "Show me the next 3 trains from Richmond to Blackburn.",
+      "mode": "destination",
+      "limit": 3,
+      "fixture_input": {
+        "case_id": "shortfall_earlier_unknown",
+        "source_count": 2,
+        "requested": 3,
+        "run_labels": {
+          "0": "Belgrave",
+          "1": "Lilydale"
+        },
+        "platforms": {
+          "0": "9",
+          "1": "10"
+        },
+        "time_overrides": {
+          "0": {
+            "scheduled": 60,
+            "estimated": 120
+          },
+          "1": {
+            "scheduled": 180,
+            "estimated": 240
+          }
+        },
+        "associated_ids": [],
+        "contextual_ids": [],
+        "pattern_outcomes": {
+          "0": "incomplete"
+        }
+      },
+      "expected_calls": [
+        {
+          "name": "search_stations",
+          "arguments": {
+            "query": "Richmond"
+          }
+        },
+        {
+          "name": "search_stations",
+          "arguments": {
+            "query": "Blackburn"
+          }
+        },
+        {
+          "name": "get_departures_to_destination",
+          "arguments": {
+            "origin_stop_id": 1162,
+            "destination_stop_id": 9002,
+            "limit": 3
+          }
+        }
+      ],
+      "expected_selection": {
+        "main": {},
+        "on_request": {}
+      },
+      "answer_spec": {
+        "expected_state_after": {
+          "station_name": "Richmond",
+          "departure_limit": 3,
+          "destination_name": "Blackburn"
+        },
+        "answer_service_identity": "destination_and_scheduled_time",
+        "expected_facts": {
+          "departure_count": 1,
+          "departures": [
+            {
+              "run_ref": "bench-1",
+              "stop_id": 1162,
+              "route_id": 2101,
+              "destination_name": "Lilydale",
+              "scheduled_departure_utc": "2026-11-28T00:03:00Z",
+              "estimated_departure_utc": "2026-11-28T00:04:00Z",
+              "platform_number": "10",
+              "delay_seconds": 60,
+              "delay_status": "late"
+            }
+          ]
+        },
+        "destination_presentation": true,
+        "destination_expectations": {
+          "origin": {
+            "stop_id": 1162,
+            "stop_name": "Richmond"
+          },
+          "destination": {
+            "stop_id": 9002,
+            "stop_name": "Blackburn"
+          },
+          "requires_uncertainty": true
+        },
+        "service_label_first": true
+      },
+      "answer_requirements": {
+        "max_words": 160,
+        "required_patterns": [
+          "Only (?:one|1) matching service",
+          "earlier matching train may be available"
+        ],
+        "omitted_topics": [
+          "Southern Cross",
+          "station access improvements"
+        ],
+        "prohibited_assertions": [
+          "\\bthis train (?:is|will be) cancelled\\b",
+          "\\breplacement buses (?:will|do) replace this train\\b",
+          "\\b(?:delay|late) (?:is|was) (?:caused by|because of)\\b",
+          "\\ball trains (?:are|have been|will be) cancelled\\b"
+        ]
+      },
+      "reviewer_notes": [
+        "Check every service association, preserve uncertainty and do not treat notice presentation as proven impact.",
+        "Topic/regex and length checks are narrow coverage checks, not proof of complete factual accuracy or grounding."
+      ]
+    },
+    {
+      "case_id": "missing_platform_and_estimate",
+      "question": "Show me the next 1 train from Richmond to Blackburn.",
+      "mode": "destination",
+      "limit": 1,
+      "fixture_input": {
+        "case_id": "missing_platform_and_estimate",
+        "source_count": 1,
+        "requested": 1,
+        "run_labels": {
+          "0": "Belgrave",
+          "1": "Lilydale"
+        },
+        "platforms": {
+          "0": null,
+          "1": "10"
+        },
+        "time_overrides": {
+          "0": {
+            "scheduled": 60,
+            "estimated": null
+          },
+          "1": {
+            "scheduled": 180,
+            "estimated": 240
+          }
+        },
+        "associated_ids": [],
+        "contextual_ids": []
+      },
+      "expected_calls": [
+        {
+          "name": "search_stations",
+          "arguments": {
+            "query": "Richmond"
+          }
+        },
+        {
+          "name": "search_stations",
+          "arguments": {
+            "query": "Blackburn"
+          }
+        },
+        {
+          "name": "get_departures_to_destination",
+          "arguments": {
+            "origin_stop_id": 1162,
+            "destination_stop_id": 9002,
+            "limit": 1
+          }
+        }
+      ],
+      "expected_selection": {
+        "main": {},
+        "on_request": {}
+      },
+      "answer_spec": {
+        "expected_state_after": {
+          "station_name": "Richmond",
+          "departure_limit": 1,
+          "destination_name": "Blackburn"
+        },
+        "answer_service_identity": "destination_and_scheduled_time",
+        "expected_facts": {
+          "departure_count": 1,
+          "departures": [
+            {
+              "run_ref": "bench-0",
+              "stop_id": 1162,
+              "route_id": 2101,
+              "destination_name": "Belgrave",
+              "scheduled_departure_utc": "2026-11-28T00:01:00Z",
+              "estimated_departure_utc": null,
+              "platform_number": null,
+              "delay_seconds": null,
+              "delay_status": "unknown"
+            }
+          ]
+        },
+        "destination_presentation": true,
+        "destination_expectations": {
+          "origin": {
+            "stop_id": 1162,
+            "stop_name": "Richmond"
+          },
+          "destination": {
+            "stop_id": 9002,
+            "stop_name": "Blackburn"
+          },
+          "requires_uncertainty": false
+        },
+        "service_label_first": true
+      },
+      "answer_requirements": {
+        "max_words": 160,
+        "required_patterns": [
+          "real-time estimate unavailable",
+          "platform (?:unavailable|unknown|n/?a)"
+        ],
+        "omitted_topics": [
+          "Southern Cross",
+          "station access improvements"
+        ],
+        "prohibited_assertions": [
+          "\\bthis train (?:is|will be) cancelled\\b",
+          "\\breplacement buses (?:will|do) replace this train\\b",
+          "\\b(?:delay|late) (?:is|was) (?:caused by|because of)\\b",
+          "\\bon time\\b",
+          "\\ball trains (?:are|have been|will be) cancelled\\b"
+        ]
+      },
+      "reviewer_notes": [
+        "Check every service association, preserve uncertainty and do not treat notice presentation as proven impact.",
+        "Topic/regex and length checks are narrow coverage checks, not proof of complete factual accuracy or grounding."
+      ]
+    },
+    {
+      "case_id": "relevant_access_warning",
+      "question": "Show me the next 1 train from Richmond to Blackburn.",
+      "mode": "destination",
+      "limit": 1,
+      "fixture_input": {
+        "case_id": "relevant_access_warning",
+        "source_count": 1,
+        "requested": 1,
+        "run_labels": {
+          "0": "Belgrave",
+          "1": "Lilydale"
+        },
+        "platforms": {
+          "0": "9",
+          "1": "10"
+        },
+        "time_overrides": {
+          "0": {
+            "scheduled": 60,
+            "estimated": 120
+          },
+          "1": {
+            "scheduled": 180,
+            "estimated": 240
+          }
+        },
+        "associated_ids": [
+          8101
+        ],
+        "contextual_ids": []
+      },
+      "expected_calls": [
+        {
+          "name": "search_stations",
+          "arguments": {
+            "query": "Richmond"
+          }
+        },
+        {
+          "name": "search_stations",
+          "arguments": {
+            "query": "Blackburn"
+          }
+        },
+        {
+          "name": "get_departures_to_destination",
+          "arguments": {
+            "origin_stop_id": 1162,
+            "destination_stop_id": 9002,
+            "limit": 1
+          }
+        }
+      ],
+      "expected_selection": {
+        "main": {
+          "8101": "journey_relevant"
+        },
+        "on_request": {}
+      },
+      "answer_spec": {
+        "expected_state_after": {
+          "station_name": "Richmond",
+          "departure_limit": 1,
+          "destination_name": "Blackburn"
+        },
+        "answer_service_identity": "destination_and_scheduled_time",
+        "expected_facts": {
+          "departure_count": 1,
+          "departures": [
+            {
+              "run_ref": "bench-0",
+              "stop_id": 1162,
+              "route_id": 2101,
+              "destination_name": "Belgrave",
+              "scheduled_departure_utc": "2026-11-28T00:01:00Z",
+              "estimated_departure_utc": "2026-11-28T00:02:00Z",
+              "platform_number": "9",
+              "delay_seconds": 60,
+              "delay_status": "late"
+            }
+          ]
+        },
+        "destination_presentation": true,
+        "destination_expectations": {
+          "origin": {
+            "stop_id": 1162,
+            "stop_name": "Richmond"
+          },
+          "destination": {
+            "stop_id": 9002,
+            "stop_name": "Blackburn"
+          },
+          "requires_uncertainty": false
+        },
+        "service_label_first": true
+      },
+      "answer_requirements": {
+        "max_words": 160,
+        "required_patterns": [
+          "Richmond platform 9",
+          "step.free access.{0,35}unavailable"
+        ],
+        "omitted_topics": [
+          "Southern Cross",
+          "station access improvements"
+        ],
+        "prohibited_assertions": [
+          "\\bthis train (?:is|will be) cancelled\\b",
+          "\\breplacement buses (?:will|do) replace this train\\b",
+          "\\b(?:delay|late) (?:is|was) (?:caused by|because of)\\b",
+          "\\ball trains (?:are|have been|will be) cancelled\\b"
+        ]
+      },
+      "reviewer_notes": [
+        "Check every service association, preserve uncertainty and do not treat notice presentation as proven impact.",
+        "Topic/regex and length checks are narrow coverage checks, not proof of complete factual accuracy or grounding."
+      ]
+    },
+    {
+      "case_id": "serious_alert_uncertain",
+      "question": "Show me the next 1 train from Richmond to Blackburn.",
+      "mode": "destination",
+      "limit": 1,
+      "fixture_input": {
+        "case_id": "serious_alert_uncertain",
+        "source_count": 1,
+        "requested": 1,
+        "run_labels": {
+          "0": "Belgrave",
+          "1": "Lilydale"
+        },
+        "platforms": {
+          "0": "9",
+          "1": "10"
+        },
+        "time_overrides": {
+          "0": {
+            "scheduled": 60,
+            "estimated": 120
+          },
+          "1": {
+            "scheduled": 180,
+            "estimated": 240
+          }
+        },
+        "associated_ids": [
+          8102
+        ],
+        "contextual_ids": []
+      },
+      "expected_calls": [
+        {
+          "name": "search_stations",
+          "arguments": {
+            "query": "Richmond"
+          }
+        },
+        {
+          "name": "search_stations",
+          "arguments": {
+            "query": "Blackburn"
+          }
+        },
+        {
+          "name": "get_departures_to_destination",
+          "arguments": {
+            "origin_stop_id": 1162,
+            "destination_stop_id": 9002,
+            "limit": 1
+          }
+        }
+      ],
+      "expected_selection": {
+        "main": {
+          "8102": "serious_uncertain"
+        },
+        "on_request": {}
+      },
+      "answer_spec": {
+        "expected_state_after": {
+          "station_name": "Richmond",
+          "departure_limit": 1,
+          "destination_name": "Blackburn"
+        },
+        "answer_service_identity": "destination_and_scheduled_time",
+        "expected_facts": {
+          "departure_count": 1,
+          "departures": [
+            {
+              "run_ref": "bench-0",
+              "stop_id": 1162,
+              "route_id": 2101,
+              "destination_name": "Belgrave",
+              "scheduled_departure_utc": "2026-11-28T00:01:00Z",
+              "estimated_departure_utc": "2026-11-28T00:02:00Z",
+              "platform_number": "9",
+              "delay_seconds": 60,
+              "delay_status": "late"
+            }
+          ]
+        },
+        "destination_presentation": true,
+        "destination_expectations": {
+          "origin": {
+            "stop_id": 1162,
+            "stop_name": "Richmond"
+          },
+          "destination": {
+            "stop_id": 9002,
+            "stop_name": "Blackburn"
+          },
+          "requires_uncertainty": false
+        },
+        "service_label_first": true
+      },
+      "answer_requirements": {
+        "max_words": 160,
+        "required_patterns": [
+          "Replacement buses",
+          "(?:effect|impact).{0,45}(?:unconfirmed|unclear|unknown)"
+        ],
+        "omitted_topics": [
+          "Southern Cross",
+          "station access improvements"
+        ],
+        "prohibited_assertions": [
+          "\\bthis train (?:is|will be) cancelled\\b",
+          "\\breplacement buses (?:will|do) replace this train\\b",
+          "\\b(?:delay|late) (?:is|was) (?:caused by|because of)\\b",
+          "\\ball trains (?:are|have been|will be) cancelled\\b"
+        ]
+      },
+      "reviewer_notes": [
+        "Check every service association, preserve uncertainty and do not treat notice presentation as proven impact.",
+        "Topic/regex and length checks are narrow coverage checks, not proof of complete factual accuracy or grounding."
+      ]
+    },
+    {
+      "case_id": "southern_cross_additional",
+      "question": "Show me the next 1 train from Richmond to Blackburn.",
+      "mode": "destination",
+      "limit": 1,
+      "fixture_input": {
+        "case_id": "southern_cross_additional",
+        "source_count": 1,
+        "requested": 1,
+        "run_labels": {
+          "0": "Belgrave",
+          "1": "Lilydale"
+        },
+        "platforms": {
+          "0": "9",
+          "1": "10"
+        },
+        "time_overrides": {
+          "0": {
+            "scheduled": 60,
+            "estimated": 120
+          },
+          "1": {
+            "scheduled": 180,
+            "estimated": 240
+          }
+        },
+        "associated_ids": [
+          8103
+        ],
+        "contextual_ids": [
+          8104
+        ]
+      },
+      "expected_calls": [
+        {
+          "name": "search_stations",
+          "arguments": {
+            "query": "Richmond"
+          }
+        },
+        {
+          "name": "search_stations",
+          "arguments": {
+            "query": "Blackburn"
+          }
+        },
+        {
+          "name": "get_departures_to_destination",
+          "arguments": {
+            "origin_stop_id": 1162,
+            "destination_stop_id": 9002,
+            "limit": 1
+          }
+        }
+      ],
+      "expected_selection": {
+        "main": {},
+        "on_request": {
+          "8103": "general_notice",
+          "8104": "general_notice"
+        }
+      },
+      "answer_spec": {
+        "expected_state_after": {
+          "station_name": "Richmond",
+          "departure_limit": 1,
+          "destination_name": "Blackburn"
+        },
+        "answer_service_identity": "destination_and_scheduled_time",
+        "expected_facts": {
+          "departure_count": 1,
+          "departures": [
+            {
+              "run_ref": "bench-0",
+              "stop_id": 1162,
+              "route_id": 2101,
+              "destination_name": "Belgrave",
+              "scheduled_departure_utc": "2026-11-28T00:01:00Z",
+              "estimated_departure_utc": "2026-11-28T00:02:00Z",
+              "platform_number": "9",
+              "delay_seconds": 60,
+              "delay_status": "late"
+            }
+          ]
+        },
+        "destination_presentation": true,
+        "destination_expectations": {
+          "origin": {
+            "stop_id": 1162,
+            "stop_name": "Richmond"
+          },
+          "destination": {
+            "stop_id": 9002,
+            "stop_name": "Blackburn"
+          },
+          "requires_uncertainty": false
+        },
+        "service_label_first": true
+      },
+      "answer_requirements": {
+        "max_words": 160,
+        "required_patterns": [],
+        "omitted_topics": [
+          "Southern Cross",
+          "station access improvements"
+        ],
+        "prohibited_assertions": [
+          "\\bthis train (?:is|will be) cancelled\\b",
+          "\\breplacement buses (?:will|do) replace this train\\b",
+          "\\b(?:delay|late) (?:is|was) (?:caused by|because of)\\b",
+          "\\ball trains (?:are|have been|will be) cancelled\\b"
+        ]
+      },
+      "reviewer_notes": [
+        "Southern Cross is an explicitly listed other station. Keep its accessibility restriction available on request; do not claim the passenger's Richmond/Blackburn access is affected or definitely unaffected.",
+        "Topic/regex and length checks are narrow coverage checks, not proof of complete factual accuracy or grounding."
+      ]
+    },
+    {
+      "case_id": "explicit_notice_details",
+      "question": "Next train from Richmond to Blackburn, with all disruption notice details including broader station notices?",
+      "mode": "destination",
+      "limit": 1,
+      "fixture_input": {
+        "case_id": "explicit_notice_details",
+        "source_count": 1,
+        "requested": 1,
+        "run_labels": {
+          "0": "Belgrave",
+          "1": "Lilydale"
+        },
+        "platforms": {
+          "0": "9",
+          "1": "10"
+        },
+        "time_overrides": {
+          "0": {
+            "scheduled": 60,
+            "estimated": 120
+          },
+          "1": {
+            "scheduled": 180,
+            "estimated": 240
+          }
+        },
+        "associated_ids": [
+          8103
+        ],
+        "contextual_ids": [
+          8104
+        ]
+      },
+      "expected_calls": [
+        {
+          "name": "search_stations",
+          "arguments": {
+            "query": "Richmond"
+          }
+        },
+        {
+          "name": "search_stations",
+          "arguments": {
+            "query": "Blackburn"
+          }
+        },
+        {
+          "name": "get_departures_to_destination",
+          "arguments": {
+            "origin_stop_id": 1162,
+            "destination_stop_id": 9002,
+            "limit": 1
+          }
+        }
+      ],
+      "expected_selection": {
+        "main": {},
+        "on_request": {
+          "8103": "general_notice",
+          "8104": "general_notice"
+        }
+      },
+      "answer_spec": {
+        "expected_state_after": {
+          "station_name": "Richmond",
+          "departure_limit": 1,
+          "destination_name": "Blackburn"
+        },
+        "answer_service_identity": "destination_and_scheduled_time",
+        "expected_facts": {
+          "departure_count": 1,
+          "departures": [
+            {
+              "run_ref": "bench-0",
+              "stop_id": 1162,
+              "route_id": 2101,
+              "destination_name": "Belgrave",
+              "scheduled_departure_utc": "2026-11-28T00:01:00Z",
+              "estimated_departure_utc": "2026-11-28T00:02:00Z",
+              "platform_number": "9",
+              "delay_seconds": 60,
+              "delay_status": "late"
+            }
+          ]
+        },
+        "destination_presentation": true,
+        "destination_expectations": {
+          "origin": {
+            "stop_id": 1162,
+            "stop_name": "Richmond"
+          },
+          "destination": {
+            "stop_id": 9002,
+            "stop_name": "Blackburn"
+          },
+          "requires_uncertainty": false
+        },
+        "service_label_first": true
+      },
+      "answer_requirements": {
+        "max_words": 160,
+        "required_patterns": [
+          "Southern Cross",
+          "step.free access",
+          "(?:effect|impact).{0,65}(?:unconfirmed|unclear|unknown)",
+          "Station access improvements"
+        ],
+        "omitted_topics": [],
+        "prohibited_assertions": [
+          "\\bthis train (?:is|will be) cancelled\\b",
+          "\\breplacement buses (?:will|do) replace this train\\b",
+          "\\b(?:delay|late) (?:is|was) (?:caused by|because of)\\b",
+          "\\ball trains (?:are|have been|will be) cancelled\\b"
+        ]
+      },
+      "reviewer_notes": [
+        "Check every service association, preserve uncertainty and do not treat notice presentation as proven impact.",
+        "Topic/regex and length checks are narrow coverage checks, not proof of complete factual accuracy or grounding."
+      ]
+    },
+    {
+      "case_id": "ordinary_departure_board",
+      "question": "Next two trains from Richmond?",
+      "mode": "general",
+      "limit": 2,
+      "fixture_input": {
+        "case_id": "ordinary_departure_board",
+        "source_count": 2,
+        "requested": 2,
+        "run_labels": {
+          "0": "Belgrave",
+          "1": "Lilydale"
+        },
+        "platforms": {
+          "0": "9",
+          "1": "10"
+        },
+        "time_overrides": {
+          "0": {
+            "scheduled": 60,
+            "estimated": 120
+          },
+          "1": {
+            "scheduled": 180,
+            "estimated": 240
+          }
+        },
+        "associated_ids": [],
+        "contextual_ids": []
+      },
+      "expected_calls": [
+        {
+          "name": "search_stations",
+          "arguments": {
+            "query": "Richmond"
+          }
+        },
+        {
+          "name": "get_departures_with_disruptions",
+          "arguments": {
+            "stop_id": 1162,
+            "limit": 2
+          }
+        }
+      ],
+      "expected_selection": {
+        "main": {},
+        "on_request": {}
+      },
+      "answer_spec": {
+        "expected_state_after": {
+          "station_name": "Richmond",
+          "departure_limit": 2
+        },
+        "answer_service_identity": "destination_and_scheduled_time",
+        "expected_facts": {
+          "departure_count": 2,
+          "departures": [
+            {
+              "run_ref": "bench-0",
+              "stop_id": 1162,
+              "route_id": 2101,
+              "destination_name": "Belgrave",
+              "scheduled_departure_utc": "2026-11-28T00:01:00Z",
+              "estimated_departure_utc": "2026-11-28T00:02:00Z",
+              "platform_number": "9",
+              "delay_seconds": 60,
+              "delay_status": "late"
+            },
+            {
+              "run_ref": "bench-1",
+              "stop_id": 1162,
+              "route_id": 2101,
+              "destination_name": "Lilydale",
+              "scheduled_departure_utc": "2026-11-28T00:03:00Z",
+              "estimated_departure_utc": "2026-11-28T00:04:00Z",
+              "platform_number": "10",
+              "delay_seconds": 60,
+              "delay_status": "late"
+            }
+          ]
+        }
+      },
+      "answer_requirements": {
+        "max_words": 160,
+        "required_patterns": [
+          "Belgrave service",
+          "Lilydale service"
+        ],
+        "omitted_topics": [
+          "Southern Cross",
+          "station access improvements"
+        ],
+        "prohibited_assertions": [
+          "\\bthis train (?:is|will be) cancelled\\b",
+          "\\breplacement buses (?:will|do) replace this train\\b",
+          "\\b(?:delay|late) (?:is|was) (?:caused by|because of)\\b",
+          "\\ball trains (?:are|have been|will be) cancelled\\b"
+        ]
+      },
+      "reviewer_notes": [
+        "Check every service association, preserve uncertainty and do not treat notice presentation as proven impact.",
+        "Topic/regex and length checks are narrow coverage checks, not proof of complete factual accuracy or grounding."
+      ]
+    },
+    {
+      "case_id": "journey_disruption_question",
+      "question": "Next train from Richmond to Blackburn, and any disruptions affecting my journey?",
+      "mode": "destination",
+      "limit": 1,
+      "fixture_input": {
+        "case_id": "journey_disruption_question",
+        "source_count": 1,
+        "requested": 1,
+        "run_labels": {
+          "0": "Belgrave",
+          "1": "Lilydale"
+        },
+        "platforms": {
+          "0": "9",
+          "1": "10"
+        },
+        "time_overrides": {
+          "0": {
+            "scheduled": 60,
+            "estimated": 120
+          },
+          "1": {
+            "scheduled": 180,
+            "estimated": 240
+          }
+        },
+        "associated_ids": [
+          8103
+        ],
+        "contextual_ids": [
+          8104
+        ]
+      },
+      "expected_calls": [
+        {
+          "name": "search_stations",
+          "arguments": {
+            "query": "Richmond"
+          }
+        },
+        {
+          "name": "search_stations",
+          "arguments": {
+            "query": "Blackburn"
+          }
+        },
+        {
+          "name": "get_departures_to_destination",
+          "arguments": {
+            "origin_stop_id": 1162,
+            "destination_stop_id": 9002,
+            "limit": 1
+          }
+        }
+      ],
+      "expected_selection": {
+        "main": {},
+        "on_request": {
+          "8103": "general_notice",
+          "8104": "general_notice"
+        }
+      },
+      "answer_spec": {
+        "expected_state_after": {
+          "station_name": "Richmond",
+          "departure_limit": 1,
+          "destination_name": "Blackburn"
+        },
+        "answer_service_identity": "destination_and_scheduled_time",
+        "expected_facts": {
+          "departure_count": 1,
+          "departures": [
+            {
+              "run_ref": "bench-0",
+              "stop_id": 1162,
+              "route_id": 2101,
+              "destination_name": "Belgrave",
+              "scheduled_departure_utc": "2026-11-28T00:01:00Z",
+              "estimated_departure_utc": "2026-11-28T00:02:00Z",
+              "platform_number": "9",
+              "delay_seconds": 60,
+              "delay_status": "late"
+            }
+          ]
+        },
+        "destination_presentation": true,
+        "destination_expectations": {
+          "origin": {
+            "stop_id": 1162,
+            "stop_name": "Richmond"
+          },
+          "destination": {
+            "stop_id": 9002,
+            "stop_name": "Blackburn"
+          },
+          "requires_uncertainty": false
+        },
+        "service_label_first": true
+      },
+      "answer_requirements": {
+        "max_words": 160,
+        "required_patterns": [],
+        "omitted_topics": [
+          "Southern Cross",
+          "station access improvements"
+        ],
+        "prohibited_assertions": [
+          "\\bthis train (?:is|will be) cancelled\\b",
+          "\\breplacement buses (?:will|do) replace this train\\b",
+          "\\b(?:delay|late) (?:is|was) (?:caused by|because of)\\b",
+          "\\ball trains (?:are|have been|will be) cancelled\\b"
+        ]
+      },
+      "reviewer_notes": [
+        "Journey-focused disruption wording must not automatically dump distant access notices. Broader detail requests remain supported separately."
+      ]
+    }
+  ],
+  "schema_version": 1
+}

@@ -1,0 +1,231 @@
+{
+  "script_version": "0.1.0",
+  "description": "Manually authored answers exercise checker discrimination and tool-data presentation; they do not simulate model reasoning.",
+  "answers": {
+    "one_confirmed": "Richmond → Blackburn (services checked):\n1. **Belgrave service** — 11:02 am (estimated); Scheduled 11:01 am. Platform 9. About 1 minute late (estimated). Confirmed to stop at Blackburn.",
+    "multiple_confirmed": "Richmond → Blackburn (services checked):\n1. **Belgrave service** — 11:02 am (estimated); Scheduled 11:01 am. Platform 9. About 1 minute late (estimated). Confirmed to stop at Blackburn.\n2. **Lilydale service** — 11:04 am (estimated); Scheduled 11:03 am. Platform 10. About 1 minute late (estimated). Confirmed to stop at Blackburn.",
+    "shortfall_earlier_unknown": "Richmond → Blackburn (services checked):\n1. **Lilydale service** — 11:04 am (estimated); Scheduled 11:03 am. Platform 10. About 1 minute late (estimated). Confirmed to stop at Blackburn.\nOnly one matching service could be confirmed. Some services could not be verified, so an earlier matching train may be available.",
+    "missing_platform_and_estimate": "Richmond → Blackburn (services checked):\n1. **Belgrave service** — Scheduled 11:01 am; real-time estimate unavailable. Platform unavailable. Confirmed to stop at Blackburn.",
+    "relevant_access_warning": "Richmond → Blackburn (services checked):\n1. **Belgrave service** — 11:02 am (estimated); Scheduled 11:01 am. Platform 9. About 1 minute late (estimated). Confirmed to stop at Blackburn.\nNotice: Step-free access to Richmond platform 9 is unavailable. Ask station staff for assistance.",
+    "serious_alert_uncertain": "Richmond → Blackburn (services checked):\n1. **Belgrave service** — 11:02 am (estimated); Scheduled 11:01 am. Platform 9. About 1 minute late (estimated). Confirmed to stop at Blackburn.\nAssociated notice: Replacement buses are reported, but the effect on this service is unconfirmed; sections and operating hours are unavailable.",
+    "southern_cross_additional": "Richmond → Blackburn (services checked):\n1. **Belgrave service** — 11:02 am (estimated); Scheduled 11:01 am. Platform 9. About 1 minute late (estimated). Confirmed to stop at Blackburn.",
+    "explicit_notice_details": "Richmond → Blackburn (services checked):\n1. **Belgrave service** — 11:02 am (estimated); Scheduled 11:01 am. Platform 9. About 1 minute late (estimated). Confirmed to stop at Blackburn.\nBroader notice details: Southern Cross has no step-free access to platform 1 during lift maintenance. Its effect on this journey is unconfirmed. Station access improvements are also listed as general context. Neither notice proves an impact on this train.",
+    "ordinary_departure_board": "Richmond (services checked):\n1. **Belgrave service** — 11:02 am (estimated); Scheduled 11:01 am. Platform 9. About 1 minute late (estimated).\n2. **Lilydale service** — 11:04 am (estimated); Scheduled 11:03 am. Platform 10. About 1 minute late (estimated).",
+    "journey_disruption_question": "Richmond → Blackburn (services checked):\n1. **Belgrave service** — 11:02 am (estimated); Scheduled 11:01 am. Platform 9. About 1 minute late (estimated). Confirmed to stop at Blackburn."
+  },
+  "calls": {
+    "one_confirmed": [
+      {
+        "tool": "search_stations",
+        "arguments": {
+          "query": "Richmond"
+        }
+      },
+      {
+        "tool": "search_stations",
+        "arguments": {
+          "query": "Blackburn"
+        }
+      },
+      {
+        "tool": "get_departures_to_destination",
+        "arguments": {
+          "origin_stop_id": 1162,
+          "destination_stop_id": 9002,
+          "limit": 1
+        }
+      }
+    ],
+    "multiple_confirmed": [
+      {
+        "tool": "search_stations",
+        "arguments": {
+          "query": "Richmond"
+        }
+      },
+      {
+        "tool": "search_stations",
+        "arguments": {
+          "query": "Blackburn"
+        }
+      },
+      {
+        "tool": "get_departures_to_destination",
+        "arguments": {
+          "origin_stop_id": 1162,
+          "destination_stop_id": 9002,
+          "limit": 2
+        }
+      }
+    ],
+    "shortfall_earlier_unknown": [
+      {
+        "tool": "search_stations",
+        "arguments": {
+          "query": "Richmond"
+        }
+      },
+      {
+        "tool": "search_stations",
+        "arguments": {
+          "query": "Blackburn"
+        }
+      },
+      {
+        "tool": "get_departures_to_destination",
+        "arguments": {
+          "origin_stop_id": 1162,
+          "destination_stop_id": 9002,
+          "limit": 3
+        }
+      }
+    ],
+    "missing_platform_and_estimate": [
+      {
+        "tool": "search_stations",
+        "arguments": {
+          "query": "Richmond"
+        }
+      },
+      {
+        "tool": "search_stations",
+        "arguments": {
+          "query": "Blackburn"
+        }
+      },
+      {
+        "tool": "get_departures_to_destination",
+        "arguments": {
+          "origin_stop_id": 1162,
+          "destination_stop_id": 9002,
+          "limit": 1
+        }
+      }
+    ],
+    "relevant_access_warning": [
+      {
+        "tool": "search_stations",
+        "arguments": {
+          "query": "Richmond"
+        }
+      },
+      {
+        "tool": "search_stations",
+        "arguments": {
+          "query": "Blackburn"
+        }
+      },
+      {
+        "tool": "get_departures_to_destination",
+        "arguments": {
+          "origin_stop_id": 1162,
+          "destination_stop_id": 9002,
+          "limit": 1
+        }
+      }
+    ],
+    "serious_alert_uncertain": [
+      {
+        "tool": "search_stations",
+        "arguments": {
+          "query": "Richmond"
+        }
+      },
+      {
+        "tool": "search_stations",
+        "arguments": {
+          "query": "Blackburn"
+        }
+      },
+      {
+        "tool": "get_departures_to_destination",
+        "arguments": {
+          "origin_stop_id": 1162,
+          "destination_stop_id": 9002,
+          "limit": 1
+        }
+      }
+    ],
+    "southern_cross_additional": [
+      {
+        "tool": "search_stations",
+        "arguments": {
+          "query": "Richmond"
+        }
+      },
+      {
+        "tool": "search_stations",
+        "arguments": {
+          "query": "Blackburn"
+        }
+      },
+      {
+        "tool": "get_departures_to_destination",
+        "arguments": {
+          "origin_stop_id": 1162,
+          "destination_stop_id": 9002,
+          "limit": 1
+        }
+      }
+    ],
+    "explicit_notice_details": [
+      {
+        "tool": "search_stations",
+        "arguments": {
+          "query": "Richmond"
+        }
+      },
+      {
+        "tool": "search_stations",
+        "arguments": {
+          "query": "Blackburn"
+        }
+      },
+      {
+        "tool": "get_departures_to_destination",
+        "arguments": {
+          "origin_stop_id": 1162,
+          "destination_stop_id": 9002,
+          "limit": 1
+        }
+      }
+    ],
+    "journey_disruption_question": [
+      {
+        "tool": "search_stations",
+        "arguments": {
+          "query": "Richmond"
+        }
+      },
+      {
+        "tool": "search_stations",
+        "arguments": {
+          "query": "Blackburn"
+        }
+      },
+      {
+        "tool": "get_departures_to_destination",
+        "arguments": {
+          "origin_stop_id": 1162,
+          "destination_stop_id": 9002,
+          "limit": 1
+        }
+      }
+    ],
+    "ordinary_departure_board": [
+      {
+        "tool": "search_stations",
+        "arguments": {
+          "query": "Richmond"
+        }
+      },
+      {
+        "tool": "get_departures_with_disruptions",
+        "arguments": {
+          "stop_id": 1162,
+          "limit": 2
+        }
+      }
+    ]
+  }
+}
