@@ -15,7 +15,7 @@ from streamlit.testing.v1 import AppTest
 
 import agent
 import app_safety
-from conversation import ConversationState
+from conversation import ConversationState, PendingClarification, DESTINATION_CLARIFICATION
 from departure_continuation import ContinuationCursor, ServiceIdentity
 from departure_time import DepartureWindow
 from evals.fixture_transport import FixtureTransport
@@ -146,6 +146,7 @@ def test_reset_clears_context_and_duplicate_history_without_affecting_other_stat
     departure_time = boundary + timedelta(minutes=3)
     conversation.continuation = ContinuationCursor(1162, 9002, conversation.departure_window, departure_time,
         frozenset({ServiceIdentity(1162, 2101, "synthetic-run", departure_time)}))
+    conversation.pending_clarification = PendingClarification("destination", "journey_disruptions", "Richmond")
     saved_cursor = conversation.continuation
     application.run()
     assert conversation.continuation is saved_cursor and conversation.departure_window is not None
@@ -154,6 +155,7 @@ def test_reset_clears_context_and_duplicate_history_without_affecting_other_stat
     assert application.session_state["conversation_state"] is conversation
     assert conversation.preferences() == ConversationState().preferences()
     assert conversation.departure_window is None and conversation.continuation is None
+    assert conversation.pending_clarification is None
     assert application.session_state["unrelated"] == {"keep": True}
     assert application.session_state[CAPTURES_KEY] == []
     ask(application)
@@ -191,12 +193,14 @@ def test_old_worker_cannot_publish_answer_or_preferences_after_reset(assistant, 
             st.session_state.chat_messages = []
         guard.reset(clear)
         conversation.station_name = "Stale origin"
+        conversation.pending_clarification = PendingClarification("destination", origin_name="Stale origin")
         return "Stale answer"
 
     assistant.side_effect = reset_during_work
     application = ask(app())
     assert application.session_state["chat_messages"] == []
     assert application.session_state["conversation_state"].station_name is None
+    assert application.session_state["conversation_state"].pending_clarification is None
     assert not application.chat_message
     event, = events()
     assert event["failure_category"] == "conversation_reset" and not event["success"]
@@ -212,6 +216,62 @@ def test_streamlit_interruption_releases_request_and_does_not_replay(assistant, 
     ask(application, "Try again please")
     assert assistant.call_count == 2 and application.session_state["chat_messages"][-1]["content"] == "Recovered"
     assert events()[1]["success"]
+
+
+def test_clarification_is_published_between_chat_turns_with_fresh_fixture_backed_journey(assistant):
+    scripts = iter([
+        [{"tool": "search_stations", "arguments": {"query": "Ringwood"}},
+         {"tool": "get_departures_with_disruptions", "arguments": {"stop_id": 5001, "limit": 5}},
+         {"answer": "Fresh Ringwood departures."}],
+        [{"answer": DESTINATION_CLARIFICATION}],
+        [{"tool": "search_stations", "arguments": {"query": "Ringwood"}},
+         {"tool": "search_stations", "arguments": {"query": "Flinders Street"}},
+         {"tool": "get_departures_to_destination", "arguments": {
+             "origin_stop_id": 5001, "destination_stop_id": 9001, "limit": 5}},
+         {"answer": "Ringwood to Flinders Street. The Ringwood lift access notice is associated; specific train impact is unknown."}],
+    ])
+    transports = []
+    def answer(question, *, conversation, presentation):
+        transport = FixtureTransport.from_file(ROOT / "tests/fixtures/station_clarification.json")
+        transports.append(transport)
+        with transport.reference_time():
+            return agent.answer_question(question, client=ScriptedClient(next(scripts)), model="scripted",
+                conversation=conversation, presentation=presentation, ptv_config=transport.config, ptv_transport=transport)
+    assistant.side_effect = answer
+    first, second = app(), app()
+    ask(first, "What are the next trains from Ringwood?")
+    ask(first, "Are there any disruptions and how will they affect my journey if I'm going to the city?")
+    state = first.session_state["conversation_state"]
+    assert state.pending_clarification == PendingClarification("destination", "journey_disruptions", "Ringwood")
+    assert second.session_state["conversation_state"].pending_clarification is None
+    first.run()
+    assert assistant.call_count == 2  # Rerun cannot resubmit the clarification.
+    ask(first, "Flinders Street")
+    assert state.station_name == "Ringwood" and state.destination_name == "Flinders Street"
+    assert state.pending_clarification is None
+    assert first.session_state["chat_messages"][-1]["departure_view"]["destination"]["stop_name"] == "Flinders Street"
+    assert [sum(item.match_counts) for item in transports] == [2, 0, 4]
+    assert all(item.miss_count == 0 for item in transports)
+    first.button(key="new_conversation").click().run()
+    assert state.pending_clarification is None and state.station_name is None
+    assert assistant.call_count == 3
+
+
+@pytest.mark.parametrize("error", [RuntimeError("synthetic failure"), StopException()])
+def test_failed_or_interrupted_worker_cannot_publish_changed_clarification(assistant, error):
+    application = app()
+    state = application.session_state["conversation_state"]
+    original = PendingClarification("destination", "journey_disruptions", "Ringwood")
+    state.station_name, state.pending_clarification = "Ringwood", original
+    def fail(question, *, conversation, presentation):
+        assert conversation is not state
+        conversation.pending_clarification = PendingClarification("origin")
+        raise error
+    assistant.side_effect = fail
+    ask(application, "Flinders Street")
+    assert state.pending_clarification is original and state.station_name == "Ringwood"
+    application.run()
+    assert assistant.call_count == 1
 
 
 def test_ui_records_real_fixture_counts_without_tracing_or_extra_calls(assistant, events):

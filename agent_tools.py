@@ -22,6 +22,7 @@ from departure_presentation import (departure_time_description, passenger_delay_
                                    passenger_search_description, service_description)
 import ptv
 from models import Departure, DepartureBoard, Disruption
+from station_names import station_name_key
 
 
 class ToolArguments(BaseModel):
@@ -80,6 +81,9 @@ class ToolContext:
     departure_attempted: bool = False
     continuation: ContinuationCursor | None = None
     additional_count: int | None = None
+    clarification_requirements: dict[str, str] = field(default_factory=dict)
+    clarification_stops: dict[str, int] = field(default_factory=dict)
+    clarification_destination_required: bool = False
 
     def now(self):
         return self.clock() if self.clock is not None else datetime.now(timezone.utc)
@@ -99,9 +103,13 @@ def _search_stations(arguments: SearchStationsArguments, context: ToolContext) -
     if selected is None:
         context.known_stop_ids.clear()
         context.resolved_stations.clear()
+        context.clarification_stops.clear()
     else:
         context.known_stop_ids.add(selected["stop_id"])
         context.resolved_stations[selected["stop_id"]] = dict(selected)
+        for role, name in context.clarification_requirements.items():
+            if station_name_key(name) in {station_name_key(arguments.query), station_name_key(selected["stop_name"])}:
+                context.clarification_stops[role] = selected["stop_id"]
     return {"ok": True, "stations": stations}
 
 
@@ -281,6 +289,24 @@ TOOL_DEFINITIONS = [
 ]
 
 
+def _clarification_error(name, arguments, context):
+    """Bind a short clarification reply to fresh search results before any PTV board call."""
+    if not context.clarification_requirements:
+        return None
+    if name == "get_departures_with_disruptions":
+        if (context.clarification_destination_required
+                or context.clarification_stops.get("origin") != arguments.stop_id):
+            return _error("clarification_role_mismatch", "Preserve the clarified journey roles. Revalidate the origin and destination and use the destination tool when required.")
+    elif name == "get_departures_to_destination":
+        supplied = {"origin": arguments.origin_stop_id, "destination": arguments.destination_stop_id}
+        if any(context.clarification_stops.get(role) != supplied[role]
+               for role in context.clarification_requirements):
+            return _error("clarification_role_mismatch", "Use the freshly searched station in its clarified origin or destination role; do not swap the journey stations.")
+    elif name == "get_line_disruptions":
+        return _error("clarification_role_mismatch", "Resume the pending station journey question; a station reply is not a new train-line query.")
+    return None
+
+
 def execute_tool(name: str, arguments_json: str, context: ToolContext, *,
                  on_result: Callable[[dict | None, dict], None] | None = None) -> dict:
     """Validate and execute an allowlisted tool, returning safe JSON-compatible data.
@@ -304,7 +330,11 @@ def execute_tool(name: str, arguments_json: str, context: ToolContext, *,
             context.resolved_stations.clear()
             context.selected_station = None
             context.known_stop_ids.clear()
+            context.clarification_stops.clear()
         return finish(_error("invalid_arguments", "Arguments must follow the tool schema: station or line names, positive searched stop IDs and an integer limit from 1 to 10."))
+    rejected = _clarification_error(name, arguments, context)
+    if rejected is not None:
+        return finish(rejected, arguments)
     if name in {"get_departures_with_disruptions", "get_departures_to_destination"} and context.additional_count is not None:
         arguments = arguments.model_copy(update={"limit": context.additional_count})
     try:
@@ -316,6 +346,7 @@ def execute_tool(name: str, arguments_json: str, context: ToolContext, *,
             context.resolved_stations.clear()
             context.selected_station = None
             context.known_stop_ids.clear()
+            context.clarification_stops.clear()
         # Never forward exception text, which may contain credentials or signed URLs.
         result = _error("data_unavailable", "PTV data could not be retrieved. Check server configuration or try again later.")
     return finish(result, arguments)

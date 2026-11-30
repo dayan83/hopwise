@@ -13,6 +13,7 @@ import pytest
 import agent
 import app_safety
 import ask_hopwise
+from conversation import ORIGIN_CLARIFICATION
 from evals import multiturn, run
 import operational_metrics as metrics
 from model_safety import (EvaluationBudget, ModelSafetyError, PaidClient,
@@ -175,7 +176,17 @@ def test_budget_shared_across_multi_turns_and_scenarios(tmp_path, monkeypatch):
     turns = [turn for path in root.glob("scenarios/*/result.json")
              for turn in json.loads(path.read_text())["turns"]]
     errors = [turn["error"] for turn in turns if turn["error"] is not None]
-    assert len(errors) == len(turns) - 1
+    completed = [turn for turn in turns if turn["error"] is None]
+    paid = [turn for turn in completed if turn["model_responses"]]
+    local = [turn for turn in completed if not turn["model_responses"]]
+    assert len(paid) == 1 and len(paid[0]["model_responses"]) == 1
+    # A pending-role follow-up can ask for the station locally, without spending
+    # or bypassing the exhausted paid budget. Every other turn still fails closed.
+    assert len(local) == 1 and local[0]["question"] == "What about the next two?"
+    assert local[0]["final_answer"] == ORIGIN_CLARIFICATION
+    assert not local[0]["execution_trace"]["tool_calls"]
+    assert not any(local[0]["fixture_coverage"]["match_counts"])
+    assert len(errors) == len(turns) - len(paid) - len(local)
     assert all(error["code"] == "evaluation_request_limit" for error in errors)
 
 

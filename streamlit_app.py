@@ -202,7 +202,7 @@ def _execute_question(question, conversation, messages, capture, guard, submissi
                     message["departure_context_incomplete"] = True
         def publish_turn():
             if not message.get("error"):
-                for name in ("station_name", "destination_name", "departure_limit", "departure_window", "continuation"):
+                for name in ("station_name", "destination_name", "departure_limit", "departure_window", "continuation", "pending_clarification"):
                     setattr(conversation, name, getattr(working_conversation, name))
             messages.append(message)
         if not guard.publish(submission, publish_turn):

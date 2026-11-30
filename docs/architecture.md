@@ -667,8 +667,8 @@ Backend station search, departure/disruption retrieval, models and their tests
 remain available to the existing agent. Answer Markdown is displayed unchanged;
 time presentation remains a separate increment. Chat history is for display.
 The assistant owns one
-`ConversationState` in `st.session_state`, containing just `station_name`,
-`destination_name` and `departure_limit`. Each chat
+`ConversationState` in `st.session_state`, containing station/count preferences,
+time-window/continuation state and an optional pending station clarification. Each chat
 turn starts with a new tool context and no trusted stop IDs or old tool results.
 
 ### Future structured journey selector
@@ -687,7 +687,7 @@ reuse their own object across turns. Streamlit creates one per browser session;
 the terminal CLI and the existing evaluation runner omit it and keep their
 single-turn behaviour and base instructions.
 
-Only origin/destination/count preferences enter the next model request as explicitly labelled
+Origin/destination/count preferences and any pending clarification enter the next model request as explicitly labelled
 data, alongside additional conversation instructions. Previous user/assistant
 transcripts, IDs, departures and disruption records are not replayed. Every
 departure follow-up must search its required stations again and then fetch a new
@@ -717,12 +717,28 @@ using the exact fact-free clarification supplied in the conversation instruction
 this does not authorize a departure call. This prevents unsupported departure answers
 from being presented as a successful follow-up.
 
-**New conversation** resets all three preference fields and the displayed chat.
+**New chat** resets journey preferences, time window, continuation, pending clarification and the displayed chat.
 Other session data is left alone. Preferences are in memory only;
 they are neither shared between sessions nor stored in persistent accounts.
 This supports basic origin/destination/count continuity, not general transcript memory or
 journey planning. Natural-language intent/count interpretation and final wording
 still depend on the LLM and need real-model evaluation.
+
+Increment 20H.1 adds an immutable `PendingClarification`: the requested station role,
+a `departures` or `journey_disruptions` intent tag and validated station-name hints.
+It retains no raw question, stop IDs or transport facts. A short name reply fills
+that role; narrow explicit `from`/`to` corrections override it. Full new questions
+follow the ordinary path and replace pending clarification. Names remain untrusted
+hints: fresh unambiguous searches bind them to role-specific IDs before retrieval.
+A role-swapped departure call, unrelated general board or line lookup is rejected
+before retrieval when it contradicts a pending journey reply. Successful retrieval
+clears pending state; ambiguous/empty/failed resolution preserves validated context
+and the outstanding intent. Disruption answers must use new tool evidence, distinguish
+association from actual train impact and acknowledge unavailable journey impact.
+Streamlit copies the immutable pending record with its working conversation and
+publishes changes only through the existing submission guard, so reset/interruption
+cannot publish stale state. Broader natural-language interpretation and final answer
+quality still require controlled real-model verification; this is not transcript memory.
 
 Run the offline continuity checks:
 

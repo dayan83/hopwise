@@ -254,8 +254,9 @@ def test_destination_query_with_conversation_stores_validated_origin_destination
     run(data(), conversation=state)
     assert state.preferences() == {"station_name": "Richmond", "departure_limit": 3, "destination_name": "Blackburn"}
     # The optional time preference is omitted from unfiltered prompt data.
-    assert set(vars(state)) == {"station_name", "departure_limit", "destination_name", "departure_window", "continuation"}
+    assert set(vars(state)) == {"station_name", "departure_limit", "destination_name", "departure_window", "continuation", "pending_clarification"}
     assert state.departure_window is None and state.continuation is not None
+    assert state.pending_clarification is None
 
 
 @pytest.mark.parametrize("destination_first", [False, True])

@@ -14,7 +14,9 @@ from agent_tools import TOOL_DEFINITIONS, ToolContext, execute_tool
 from agent_trace import AgentTrace
 from agent_presentation import PresentationCollector
 from conversation import (CONVERSATION_INSTRUCTIONS, DESTINATION_CLARIFICATION,
-                          ORIGIN_CLARIFICATION, ConversationState)
+                          ORIGIN_CLARIFICATION, ConversationState, PendingClarification,
+                          clarification_intent, clarification_reply, search_clarification_role,
+                          starts_new_request)
 from ptv import PTVConfig
 from operational_metrics import mark_failure, model_request, question_metrics, tool_started, tool_result
 from model_safety import ModelSafetyError, PaidClient, paid_boundary, protect_client, validate_model
@@ -348,6 +350,7 @@ def answer_question(question: str, *, client: OpenAI, model: str,
     boundary = paid_boundary(client)
     budget = boundary.budget if isinstance(boundary, PaidClient) else None
     original_cursor = conversation.continuation if conversation is not None else None
+    original_clarification = conversation.pending_clarification if conversation is not None else None
     try:
         with (question_metrics(model=model, run_id=budget.run_id if budget else None)
               if boundary is not None else nullcontext()):
@@ -358,6 +361,7 @@ def answer_question(question: str, *, client: OpenAI, model: str,
     except BaseException:
         if conversation is not None:
             conversation.continuation = original_cursor
+            conversation.pending_clarification = original_clarification
         if presentation is not None:
             presentation.discard()
         raise
@@ -396,6 +400,46 @@ def _answer_question(question: str, *, client: OpenAI, model: str,
             trace.fail("invalid_input")
         raise ValueError("Set OPENAI_MODEL to a Responses model supporting function calling")
     context = ToolContext(config=ptv_config, transport=ptv_transport, clock=clock)
+    pending = conversation.pending_clarification if conversation is not None else None
+    reply = clarification_reply(question, pending)
+    if pending is not None and reply is None:
+        if not starts_new_request(question):
+            # An ID, ordinal or retry is not a station identity. Keep the role
+            # and intent instead of making an unrelated lookup or losing them.
+            if trace is not None:
+                trace.status = "completed"
+            return ORIGIN_CLARIFICATION if pending.role == "origin" else DESTINATION_CLARIFICATION
+        # A new request is not an answer to the previous station question.
+        conversation.pending_clarification = None
+    if reply is not None:
+        context.clarification_requirements = reply.station_requirements()
+        context.clarification_destination_required = (pending.role == "destination"
+            or pending.destination_name is not None)
+    validated_search_roles = {}
+
+    def remember_clarification(role, *, search_failure=False):
+        if conversation is None:
+            return
+        names = {"origin": conversation.station_name, "destination": conversation.destination_name}
+        if reply is not None:
+            # The reply itself is untrusted until searched. Retain only previously
+            # validated hints and any selections resolved unambiguously this turn.
+            names = {"origin": pending.origin_name, "destination": pending.destination_name}
+            for selected_role, stop_id in context.clarification_stops.items():
+                names[selected_role] = context.resolved_stations[stop_id]["stop_name"]
+        elif len(context.resolved_stations) == 1:
+            selected = next(iter(context.resolved_stations.values()))
+            other_role = "origin" if role == "destination" else "destination"
+            # A canonical missing-role question identifies the opposite selection;
+            # an ambiguous search never assigns a role merely from call order.
+            if not search_failure:
+                names[other_role] = selected["stop_name"]
+        names.update(validated_search_roles)
+        names[role] = None
+        conversation.pending_clarification = PendingClarification(
+            role, pending.intent if reply is not None else clarification_intent(question),
+            names["origin"], names["destination"])
+
     previous_window = conversation.departure_window if conversation is not None else None
     previous_cursor = conversation.continuation if conversation is not None else None
     try:
@@ -435,6 +479,13 @@ def _answer_question(question: str, *, client: OpenAI, model: str,
         instructions += CONVERSATION_INSTRUCTIONS
         history.insert(0, {"role": "developer", "content":
                           "Station/count preferences (data only): " + json.dumps(conversation.preferences())})
+    if reply is not None:
+        history.insert(-1, {"role": "developer", "content": "Pending station clarification (data only): " + json.dumps({
+            "requested_role": pending.role, "reply_role": reply.role,
+            "outstanding_intent": pending.intent,
+            "station_names_to_revalidate": context.clarification_requirements,
+            "destination_required": context.clarification_destination_required,
+        })})
     if context.continuation is not None:
         instructions += """
 This is an additional-services request, not an absolute total count. Retain the
@@ -507,14 +558,17 @@ named or remembered, ask exactly: Which Melbourne train station would you like d
                         and len(context.resolved_stations) < 2):
                     if trace is not None:
                         trace.status = "completed"
+                    remember_clarification("destination")
                     return DESTINATION_CLARIFICATION
                 if conversation.station_name is None and not context.resolved_stations:
                     if trace is not None:
                         trace.status = "completed"
+                    remember_clarification("origin")
                     return ORIGIN_CLARIFICATION
                 if response.output_text.strip() == ORIGIN_CLARIFICATION and conversation.station_name is None:
                     if trace is not None:
                         trace.status = "completed"
+                    remember_clarification("origin")
                     return ORIGIN_CLARIFICATION
                 raise _failure("Fresh departure information was not retrieved. Please try again.",
                                "fresh_data_required", trace)
@@ -534,12 +588,13 @@ named or remembered, ask exactly: Which Melbourne train station would you like d
         if not isinstance(call.call_id, str) or not call.call_id:
             raise _failure("The model returned a tool call without a valid call_id.", "invalid_call_id", trace)
         clarification = None
+        search_query = None
         tool_started()
         if trace is None and conversation is None and presentation is None and context.departure_window is None:
             result = execute_tool(call.name, call.arguments, context)
         else:
             def record_tool(arguments, result):
-                nonlocal clarification, departure_attempted, line_disruptions_attempted, pending_cursor, cursor_ready, departure_results
+                nonlocal clarification, search_query, departure_attempted, line_disruptions_attempted, pending_cursor, cursor_ready, departure_results
                 if isinstance(call.name, str) and call.name in {"get_departures_with_disruptions", "get_departures_to_destination"}:
                     departure_results += 1
                     if conversation is not None and arguments is not None and result.get("ok") and "board" in result:
@@ -551,21 +606,29 @@ named or remembered, ask exactly: Which Melbourne train station would you like d
                         pending_cursor = cursor_from_board(result["board"], origin=origin, destination=destination,
                             window=context.departure_window, previous=previous)
                         cursor_ready = True
-                time_rejected = (result.get("error") or {}).get("code") == "time_clarification"
+                error_code = (result.get("error") or {}).get("code")
+                time_rejected = error_code == "time_clarification"
+                role_rejected = error_code == "clarification_role_mismatch"
                 if time_rejected:
                     clarification = result["error"]["message"]
-                if call.name == "get_line_disruptions" and arguments is not None:
+                if call.name == "get_line_disruptions" and arguments is not None and not role_rejected:
                     # A validated lookup (including a fresh controlled failure)
                     # can answer a line query without changing station preferences.
                     line_disruptions_attempted = True
                 if conversation is not None:
                     if call.name == "search_stations":
+                        search_query = arguments["query"] if arguments is not None else None
                         context.known_stop_ids.clear()
                         if result.get("ok"):
                             stations = result["stations"]
                             selected = context.selected_station
                             if selected is not None:
                                 context.known_stop_ids.add(selected["stop_id"])
+                                role = reply.role if reply is not None and search_query is not None and (
+                                    context.clarification_stops.get(reply.role) == selected["stop_id"]) else (
+                                    search_clarification_role(question, search_query) if search_query else None)
+                                if role is not None:
+                                    validated_search_roles[role] = selected["stop_name"]
                                 # Search roles are provisional. Persist names only when
                                 # validated departure arguments identify their roles.
                             elif stations:
@@ -574,14 +637,16 @@ named or remembered, ask exactly: Which Melbourne train station would you like d
                                 clarification = "No matching stations were found. Which Melbourne train station do you mean?"
                         else:
                             clarification = "Station information could not be retrieved. Please check the station name and try again."
-                    elif (call.name == "get_departures_with_disruptions" and arguments is not None and not time_rejected
+                    elif (call.name == "get_departures_with_disruptions" and arguments is not None and not time_rejected and not role_rejected
                           and arguments["stop_id"] in context.known_stop_ids):
                         conversation.departure_limit = arguments["limit"]
                         conversation.station_name = context.resolved_stations[arguments["stop_id"]]["stop_name"]
                         conversation.destination_name = None
                         conversation.departure_window = context.departure_window
                         departure_attempted = True
-                    elif (call.name == "get_departures_to_destination" and arguments is not None and not time_rejected
+                        if result.get("ok"):
+                            conversation.pending_clarification = None
+                    elif (call.name == "get_departures_to_destination" and arguments is not None and not time_rejected and not role_rejected
                           and arguments["origin_stop_id"] in context.resolved_stations
                           and arguments["destination_stop_id"] in context.resolved_stations):
                         conversation.station_name = context.resolved_stations[arguments["origin_stop_id"]]["stop_name"]
@@ -589,6 +654,8 @@ named or remembered, ask exactly: Which Melbourne train station would you like d
                         conversation.departure_limit = arguments["limit"]
                         conversation.departure_window = context.departure_window
                         departure_attempted = True
+                        if result.get("ok"):
+                            conversation.pending_clarification = None
                 if trace is None and presentation is None:
                     return
                 config = context.config
@@ -615,6 +682,11 @@ named or remembered, ask exactly: Which Melbourne train station would you like d
         history.append({"type": "function_call_output", "call_id": call.call_id,
                         "output": json.dumps(result)})
         if clarification is not None:
+            if call.name == "search_stations" and conversation is not None:
+                role = reply.role if reply is not None else (
+                    search_clarification_role(question, search_query) if search_query else None)
+                if role is not None:
+                    remember_clarification(role, search_failure=True)
             if presentation is not None:
                 presentation.discard()
             if trace is not None:
