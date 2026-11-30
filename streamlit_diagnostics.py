@@ -16,7 +16,7 @@ _OMITTED_TEXT_FIELDS = frozenset({"query", "line_name", "clarification", "descri
 _ERROR_CODES = frozenset("""
     missing_configuration llm_api_error invalid_input incomplete_response empty_response
     fresh_data_required tool_round_limit multiple_tool_calls invalid_call_id
-    agent_error ptv_api_error invalid_configuration_or_data
+    agent_error ptv_api_error invalid_configuration_or_data unexpected_error
 """.split())
 
 

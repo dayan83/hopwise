@@ -11,6 +11,8 @@ from departure_presentation import passenger_delay_description
 from departure_service import departure_delay, get_departures_with_disruptions, interpret_delay
 from destination_diagnostics import build_diagnostics
 from destination_policy import DestinationRequestPolicy
+from departure_time import DepartureWindow
+from departure_continuation import ContinuationCursor
 from models import (Departure, DestinationDepartureBoard, DestinationDepartureCandidate,
                     DestinationPatternBudgetDiagnostics, DestinationSearchMetadata,
                     DestinationStageTimings, DestinationVerification)
@@ -64,7 +66,9 @@ def get_departures_to_destination(origin_stop_id: int, destination_stop_id: int,
                                   transport: httpx.BaseTransport | None = None,
                                   clock: Callable[[], datetime] | None = None,
                                   timer: Callable[[], float] | None = None,
-                                  request_policy: DestinationRequestPolicy | None = None) -> DestinationDepartureBoard:
+                                  request_policy: DestinationRequestPolicy | None = None,
+                                  departure_window: DepartureWindow | None = None,
+                                  continuation=None) -> DestinationDepartureBoard:
     """Return confirmed upcoming matches within one bounded origin departure board.
 
     All candidates/outcomes remain inspectable. Unknowns are never non-matches.
@@ -98,14 +102,23 @@ def get_departures_to_destination(origin_stop_id: int, destination_stop_id: int,
     total_start = monotonic()
     extension_deadline = total_start + request_policy.time_allowance_seconds if conditional else None
     started = _now(clock)
+    if departure_window is not None:
+        if not isinstance(departure_window, DepartureWindow):
+            raise ValueError("departure_window must be validated")
+        departure_window.request_time(started)
     config = config or PTVConfig.from_env()
+    if continuation is not None:
+        if not isinstance(continuation, ContinuationCursor) or not continuation.matches(origin_stop_id, destination_stop_id, departure_window):
+            raise ValueError("Continuation scope does not match the requested journey")
     metadata = DestinationSearchMetadata(candidate_limit=candidate_limit, max_pattern_requests=maximum_limit)
     selection = None
 
     def select_records(records):
         nonlocal selection
-        selection = select_destination_candidates(records, origin_stop_id=origin_stop_id,
-                                                  limit=candidate_limit, reference_time=started)
+        remaining = [record for record in records if continuation.includes(record)] if continuation is not None else records
+        selection = select_destination_candidates(remaining, origin_stop_id=origin_stop_id,
+                                                  limit=candidate_limit, reference_time=started,
+                                                  **({"departure_window": departure_window} if departure_window else {}))
         return selection.departures
 
     def checked_time():
@@ -126,7 +139,8 @@ def get_departures_to_destination(origin_stop_id: int, destination_stop_id: int,
             if metadata.outside_selection_unknowns:
                 result.reason = "no_confirmed_matches_unverifiable"
             elif not result.candidates and selection.diagnostics.raw_records:
-                result.reason = "no_upcoming_candidates"
+                result.reason = ("no_candidates_in_requested_time_window" if departure_window is not None
+                                 and selection.diagnostics.time_window_excluded else "no_upcoming_candidates")
         window_excluded = (selection.diagnostics.timed_window_excluded if selection is not None
                            else result.diagnostics.candidate_window_excluded)
         metadata.source_coverage = "limited" if metadata.candidate_limit_reached or window_excluded else "unknown"
@@ -167,7 +181,9 @@ def get_departures_to_destination(origin_stop_id: int, destination_stop_id: int,
     retrieval_start = monotonic()
     try:
         board = get_departures_with_disruptions(origin_stop_id, max_results=candidate_limit,
-                                                config=config, transport=transport, record_selector=select_records)
+                                                config=config, transport=transport, record_selector=select_records,
+                                                **({"departure_window": departure_window, "clock": lambda: started}
+                                                   if departure_window is not None else {}))
     except PTVRequestError:
         retrieval_end = monotonic()
         result = DestinationDepartureBoard(origin_stop_id=origin_stop_id, destination_stop_id=destination_stop_id,
@@ -311,6 +327,7 @@ def get_departures_to_destination(origin_stop_id: int, destination_stop_id: int,
                     pass
                 return None
             pattern = _load_cached_pattern(cache, key, metadata, load)
+            row.stopping_pattern = pattern
             row.verification = (unknown(departure, cache_errors.get(key, "pattern_unavailable")) if pattern is None else
                                 verify_destination(pattern, origin_stop_id, destination_stop_id, departure=departure))
             metadata.patterns_verified += row.verification.status in {"served", "not_served"}

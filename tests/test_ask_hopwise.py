@@ -10,6 +10,7 @@ from agent import AgentError
 
 @pytest.fixture(autouse=True)
 def isolate_configuration(monkeypatch):
+    monkeypatch.setenv("HOPWISE_ALLOWED_MODELS", "test-model")
     monkeypatch.setattr(agent, "load_dotenv", Mock())
     monkeypatch.setattr("sys.argv", ["ask_hopwise.py"])
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
@@ -41,7 +42,9 @@ def test_terminal_question_uses_env_configuration_without_printing_it(monkeypatc
     monkeypatch.setattr(agent, "answer_question", answer)
     ask_hopwise.main()
     factory.assert_called_once_with(timeout=30.0, max_retries=0)
-    answer.assert_called_once_with("What are the next trains from Richmond?", client=client, model="test-model")
+    answer.assert_called_once_with("What are the next trains from Richmond?", client=answer.call_args.kwargs["client"], model="test-model")
+    assert isinstance(answer.call_args.kwargs["client"], agent.PaidClient)
+    assert answer.call_args.kwargs["client"]._client is client
     output = capsys.readouterr()
     assert output.out == "Retrieved train information.\n"
     assert output.err == ""
@@ -85,8 +88,9 @@ def test_environment_entry_point_forwards_trace(monkeypatch):
     monkeypatch.setattr(agent, "answer_question", run)
     trace = agent.AgentTrace()
     assert agent.answer_question_from_env("Richmond?", trace=trace) == "Answer."
-    run.assert_called_once_with("Richmond?", client=factory.return_value.__enter__.return_value,
+    run.assert_called_once_with("Richmond?", client=run.call_args.kwargs["client"],
                                 model="test-model", trace=trace)
+    assert run.call_args.kwargs["client"]._client is factory.return_value.__enter__.return_value
 
 
 def test_environment_entry_point_forwards_optional_conversation(monkeypatch):
@@ -98,8 +102,9 @@ def test_environment_entry_point_forwards_optional_conversation(monkeypatch):
     monkeypatch.setattr(agent, "answer_question", run)
     conversation = agent.ConversationState("Richmond", 2)
     assert agent.answer_question_from_env("Next two?", conversation=conversation) == "Answer."
-    run.assert_called_once_with("Next two?", client=factory.return_value.__enter__.return_value,
+    run.assert_called_once_with("Next two?", client=run.call_args.kwargs["client"],
                                 model="test-model", conversation=conversation)
+    assert run.call_args.kwargs["client"]._client is factory.return_value.__enter__.return_value
 
 
 def test_trace_is_printed_for_missing_configuration_without_creating_client(monkeypatch, capsys):

@@ -10,9 +10,13 @@ import httpx
 import httpx2
 from openai import APIError
 import pytest
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 import agent
+import app_safety
+import line_disruption_service
+from models import LineDisruptions, TrainRoute
 from agent_presentation import DepartureSnapshot, PresentationCollector
 from evals import answer_quality
 from evals.fixture_transport import FixtureTransport
@@ -28,9 +32,11 @@ CASES = {case["case_id"]: case for case in DATA["cases"]}
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
+    monkeypatch.setenv("HOPWISE_DUPLICATE_WINDOW_SECONDS", "0")
     def forbidden(*args, **kwargs):
         pytest.fail("Departure cards must not load credentials or use live APIs")
     monkeypatch.setattr(agent, "OpenAI", forbidden)
+    monkeypatch.setattr(app_safety, "validate_startup", lambda: None)
     monkeypatch.setattr(agent, "load_dotenv", forbidden)
     monkeypatch.setattr(agent.PTVConfig, "from_env", forbidden)
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", forbidden)
@@ -101,14 +107,20 @@ def ask(application, question):
 
 
 def details(application, index=1):
-    tabs = application.chat_message[index].tabs
-    assert [tab.label for tab in tabs] == ["Answer", "Train details"]
-    return tabs[1]
+    message = application.chat_message[index]
+    assert not message.tabs
+    return message
 
 
 def text(block):
-    return "\n".join(item.value for kind in ("markdown", "caption", "subheader", "info", "warning")
-                     for item in block.get(kind))
+    def visible(node):
+        if node.type == "expander":
+            return
+        if node.type in {"markdown", "caption", "subheader", "info", "warning"}:
+            yield node.value
+        for child in getattr(node, "children", {}).values():
+            yield from visible(child)
+    return "\n".join(visible(block))
 
 
 def cards(board):
@@ -143,10 +155,11 @@ def test_submission_saves_finalized_json_and_preserves_answer_without_extra_call
     assert message == {"role": "assistant", "content": execution["answer"], "departure_view": snapshot.model_dump(mode="json")}
     assert json.loads(json.dumps(message)) == message
     assert DepartureSnapshot.model_validate_json(json.dumps(message["departure_view"])) == snapshot
-    assert application.chat_message[1].tabs[0].markdown[0].value == SCRIPTS["answers"][case_id]
+    assert not application.chat_message[1].expander
+    assert SCRIPTS["answers"][case_id] not in [item.value for item in application.chat_message[1].markdown]
     board = details(application)
     assert len(board.subheader) == 1 + len(snapshot.services)
-    assert snapshot.services[0].passenger_delay_description in text(board)
+    assert ("Est." if snapshot.services[0].estimated_departure_utc else "Real-time estimate unavailable.") in text(board)
     counts = execution["transport"].match_counts
     assert counts == (1,) * len(item["fixture"]["responses"])
     calls = len(execution["client"].requests)
@@ -164,19 +177,20 @@ def test_submission_saves_finalized_json_and_preserves_answer_without_extra_call
 def test_estimate_is_prominent_with_schedule_platform_label_and_confirmed_requested_stop(monkeypatch):
     application = history(monkeypatch, saved())
     board = details(application, 0)
-    assert [item.value for item in board.subheader] == ["Richmond → Blackburn", "11:02 am (estimated)"]
+    assert [item.value for item in board.subheader] == ["Richmond → Blackburn", "11:02 am · Est."]
     assert "Belgrave service" in text(board) and "Platform 9" in text(board)
     assert "Scheduled 11:01 am" in text(board) and "Confirmed to stop at Blackburn." in text(board)
     assert "Confirmed to stop at Belgrave" not in text(board)
-    assert "About 1 minute late (estimated)." in text(board)
-    assert "Snapshot checked Sat 28 Nov 2026, 11:00 am (Australia/Melbourne, AEDT). Not automatically refreshed." in text(board)
+    assert "~1 min late" in text(board)
+    assert "Checked 28 Nov 2026, 11:00 am" in text(board)
+    assert "Not automatically refreshed." in board.caption[0].value
 
 
 def test_ordinary_board_preserves_source_order_and_makes_no_destination_claims(monkeypatch):
     view = saved("ordinary_departure_board")
     view["services"].reverse()  # Rendering must not sort or reinterpret the saved board.
     board = details(history(monkeypatch, view), 0)
-    assert [item.value for item in board.subheader] == ["Departures from Richmond", "11:04 am (estimated)", "11:02 am (estimated)"]
+    assert [item.value for item in board.subheader] == ["Departures from Richmond", "11:04 am · Est.", "11:02 am · Est."]
     first, second = cards(board)
     assert "Lilydale service" in text(first) and "Platform 10" in text(first) and "Scheduled 11:03 am" in text(first)
     assert "Belgrave service" in text(second) and "Platform 9" in text(second) and "Scheduled 11:01 am" in text(second)
@@ -188,7 +202,7 @@ def test_services_sharing_a_label_keep_their_own_times_and_platforms(monkeypatch
     for row in view["services"]:
         row.update(service_label="Belgrave service", destination_name="Belgrave")
     board = details(history(monkeypatch, view), 0)
-    assert [item.value for item in board.subheader] == ["Richmond → Blackburn", "11:02 am (estimated)", "11:04 am (estimated)"]
+    assert [item.value for item in board.subheader] == ["Richmond → Blackburn", "11:02 am · Est.", "11:04 am · Est."]
     first, second = cards(board)
     assert "Belgrave service" in text(first) and "Platform 9" in text(first) and "Scheduled 11:01 am" in text(first)
     assert "Belgrave service" in text(second) and "Platform 10" in text(second) and "Scheduled 11:03 am" in text(second)
@@ -197,10 +211,10 @@ def test_services_sharing_a_label_keep_their_own_times_and_platforms(monkeypatch
 def test_compact_cards_use_wrapping_columns_and_readable_secondary_text(monkeypatch):
     view = saved("multiple_confirmed")
     board = details(history(monkeypatch, view), 0)
-    assert not board.caption  # Timing, verification and metadata use normal-size text.
+    assert len(board.caption) == 1  # Only the board-level estimate/freshness footer.
     assert len(cards(board)) == 2
     for card, service, time, platform in zip(cards(board), view["services"],
-            ("11:02 am (estimated)", "11:04 am (estimated)"), ("Platform 9", "Platform 10"), strict=True):
+            ("11:02 am · Est.", "11:04 am · Est."), ("Platform 9", "Platform 10"), strict=True):
         assert len(card.columns) == 2
         time_column, platform_column = card.columns
         assert time_column.subheader[0].value == time
@@ -209,14 +223,14 @@ def test_compact_cards_use_wrapping_columns_and_readable_secondary_text(monkeypa
         rows = [block for block in card.get("flex_container")
                 if any(child.type == "column" for child in block.children.values())]
         assert len(rows) == 1 and rows[0].proto.flex_container.wrap
-        supporting = [item.value for item in card.markdown if service["passenger_delay_description"] in item.value]
+        supporting = [item.value for item in card.markdown if "Scheduled " in item.value]
         assert len(supporting) == 1 and "Scheduled " in supporting[0] and "Confirmed to stop at Blackburn." in supporting[0]
         assert service["service_label"] in text(card) and not card.caption
 
 
 @pytest.mark.parametrize("case_id,one_row,summary", [
-    ("one_confirmed", False, "1 confirmed service shown"),
-    ("multiple_confirmed", False, "2 confirmed services shown"),
+    ("one_confirmed", False, "1 confirmed train"),
+    ("multiple_confirmed", False, "2 confirmed trains"),
     ("ordinary_departure_board", False, "2 departures shown"),
     ("ordinary_departure_board", True, "1 departure shown"),
 ])
@@ -226,7 +240,8 @@ def test_board_summary_counts_only_displayed_services_without_completeness_claim
         view["services"] = view["services"][:1]
     board = details(history(monkeypatch, view), 0)
     assert board.markdown[0].value.startswith(f"**{summary}**")
-    assert "Snapshot checked" in board.markdown[0].value and "Not automatically refreshed." in board.markdown[0].value
+    assert "Checked 28 Nov 2026, 11:00 am" in board.markdown[0].value
+    assert "Not automatically refreshed." in board.caption[0].value
     if view["board_type"] == "ordinary_departures":
         assert "confirmed" not in board.markdown[0].value and "Confirmed to stop" not in text(board)
     assert "globally" not in text(board) and "all trains" not in text(board)
@@ -249,7 +264,7 @@ def test_missing_service_label_and_all_times_have_neutral_fallbacks(monkeypatch)
     assert "Belgrave service" not in text(board) and "None" not in text(board)
 
 
-def test_zero_delay_displays_supplied_qualification_without_guaranteeing_on_time(monkeypatch):
+def test_zero_delay_keeps_both_times_without_repeated_badges_or_guaranteeing_on_time(monkeypatch):
     item = plan("ordinary_departure_board")
     for response in item["fixture"]["responses"]:
         for row in response["response"]["body"].get("departures", []):
@@ -257,13 +272,14 @@ def test_zero_delay_displays_supplied_qualification_without_guaranteeing_on_time
     install(monkeypatch, [item])
     application = ask(app(), item["question"])
     board = details(application)
-    assert "The estimate matches the schedule; this is not a guarantee of on-time operation." in text(board)
-    assert "11:01 am (estimated)" in text(board)
+    assert "Matches schedule" not in text(board) and "times may change." in text(board)
+    assert "Scheduled 11:01 am" in text(board)
+    assert "11:01 am · Est." in text(board) and "on time" not in text(board).lower()
 
 
 @pytest.mark.parametrize("reference,scheduled,estimated,expected", [
-    ("2026-11-28T12:55:00Z", "2026-11-28T13:01:00Z", "2026-11-28T13:02:00Z", "Sun 29 Nov, 12:02 am (estimated)"),
-    ("2026-04-04T14:00:00Z", "2026-04-04T15:30:00Z", "2026-04-04T16:30:00Z", "2:30 am AEST (estimated)"),
+    ("2026-11-28T12:55:00Z", "2026-11-28T13:01:00Z", "2026-11-28T13:02:00Z", "Sun 29 Nov, 12:02 am · Est."),
+    ("2026-04-04T14:00:00Z", "2026-04-04T15:30:00Z", "2026-04-04T16:30:00Z", "2:30 am AEST · Est."),
 ])
 def test_saved_times_use_melbourne_helper_and_original_reference_date(monkeypatch, reference, scheduled, estimated, expected):
     view = saved()
@@ -279,8 +295,8 @@ def test_saved_times_use_melbourne_helper_and_original_reference_date(monkeypatc
 def test_partial_search_qualification_is_shown_once_and_only_confirmed_services_get_cards(monkeypatch):
     view = saved("shortfall_earlier_unknown")
     board = details(history(monkeypatch, view), 0)
-    assert [item.value for item in board.info] == [view["passenger_search_description"]]
-    assert "earlier" in board.info[0].value
+    assert [item.value for item in board.warning] == [view["passenger_search_description"]]
+    assert "earlier" in board.warning[0].value
     assert len(board.subheader) == 2 and "Lilydale service" in text(board)
     assert "Belgrave service" not in text(board)
 
@@ -305,7 +321,7 @@ def test_search_uncertainty_is_preserved_verbatim_from_the_published_snapshot(mo
     snapshot = executions[0]["collector"].snapshot
     assert expected in snapshot.passenger_search_description
     board = details(application)
-    assert [item.value for item in board.info] == [snapshot.passenger_search_description]
+    assert [item.value for item in board.warning] == [snapshot.passenger_search_description]
     assert text(board).count(snapshot.passenger_search_description) == 1
     assert executions[0]["transport"].miss_count == 0
     assert "globally earliest" not in text(board)
@@ -317,10 +333,11 @@ def test_successful_empty_boards_have_meaningful_details_without_all_clear(monke
     for response in item["fixture"]["responses"]:
         if "/departures/" in response["request"]["path"]:
             response["response"]["body"]["departures"] = []
+    item["steps"][-1] = {"answer": "No departures were returned; no confirmed matching services are available in this search."}
     install(monkeypatch, [item])
     board = details(ask(app(), item["question"]))
-    assert len(board.subheader) == 1 and board.info
-    assert ("0 departures shown" if case_id == "ordinary_departure_board" else "0 confirmed services shown") in board.markdown[0].value
+    assert len(board.subheader) == 1 and not cards(board)
+    assert ("0 departures shown" if case_id == "ordinary_departure_board" else "0 confirmed trains") in board.markdown[0].value
     assert "No departures were returned" in text(board) or "No confirmed matching services" in text(board)
     assert "no disruptions" not in text(board).lower()
 
@@ -332,14 +349,14 @@ def test_successful_empty_boards_have_meaningful_details_without_all_clear(monke
 def test_selected_warning_is_visible_with_category_and_original_uncertainty(monkeypatch, case_id, qualification):
     view = saved(case_id)
     board = details(history(monkeypatch, view), 0)
-    assert len(board.warning) == 1 and not board.expander
-    warning = board.warning[0].value
+    assert not board.expander
+    warning, = [item.value for item in board.warning if qualification in item.value]
     assert qualification in warning and view["notices"][0]["description"] in warning
     assert view["notices"][0]["title"] in warning
     assert "Reported notice status: " + view["notices"][0]["disruption_status"] in text(board)
     assert "not confirmed" in warning or "uncertain" in warning
     assert "Reported notice status: " + view["notices"][0]["disruption_status"] in warning
-    assert not board.caption
+    assert len(board.caption) == 1
 
 
 def test_shared_notice_is_not_repeated_for_each_service(monkeypatch):
@@ -352,7 +369,8 @@ def test_shared_notice_is_not_repeated_for_each_service(monkeypatch):
                 row["disruption_ids"] = [8101]
     install(monkeypatch, [item])
     board = details(ask(app(), item["question"]))
-    assert len(board.subheader) == 3 and len(board.warning) == 1
+    assert len(board.subheader) == 3
+    assert sum("Journey-relevant notice" in item.value for item in board.warning) == 1
 
 
 @pytest.mark.parametrize("case_id", ["southern_cross_additional", "explicit_notice_details", "journey_disruption_question"])
@@ -360,7 +378,8 @@ def test_broad_notices_are_not_restored_in_cards_from_ids_or_answer_text(monkeyp
     view = saved(case_id)
     assert view["notices"] == [] and 8103 in view["services"][0]["disruption_ids"]
     board = details(history(monkeypatch, view), 0)
-    assert not board.warning and "Southern Cross" not in text(board)
+    assert not any("notice" in warning.value.lower() for warning in board.warning)
+    assert "Southern Cross" not in text(board) and not board.expander
     assert "no disruptions" not in text(board).lower() and "details are unavailable" not in text(board)
 
 
@@ -376,7 +395,7 @@ def test_unresolved_notice_ids_preserve_uncertainty_without_invented_details(mon
     assert application.session_state["chat_messages"][-1]["departure_view"]["services"][0]["unresolved_disruption_ids"]
     board = details(application)
     assert "Some associated disruption notice details are unavailable" in text(board)
-    assert not board.warning
+    assert not any("notice" in warning.value.lower() for warning in board.warning)
 
 
 @pytest.mark.parametrize("view", [None, {}, {"retrieved_at_utc": "private-invalid-value"}, "invalid"])
@@ -394,8 +413,8 @@ def test_zero_confirmed_services_with_unknown_pattern_is_not_an_error_or_all_cle
     view = application.session_state["chat_messages"][-1]["departure_view"]
     board = details(application)
     assert view["status"] == "partial" and not view["services"]
-    assert len(board.subheader) == 1 and len(board.info) == 1
-    assert "could not be verified" in board.info[0].value
+    assert len(board.subheader) == 1 and len(board.warning) == 1
+    assert "could not be verified" in board.warning[0].value
     assert not board.error and "no disruptions" not in text(board).lower()
 
 
@@ -462,8 +481,9 @@ def test_followups_save_their_own_fresh_boards_without_mutating_history(monkeypa
         message = previous[-1]
         snapshot = executions[-1]["collector"].snapshot
         assert message["departure_view"] == snapshot.model_dump(mode="json")
-        assert application.chat_message[index * 2 + 1].tabs[0].markdown[0].value == message["content"]
-        assert len(application.tabs) == (index + 1) * 2
+        assert not application.chat_message[index * 2 + 1].expander
+        assert message["content"] not in [item.value for item in application.chat_message[index * 2 + 1].markdown]
+        assert not application.tabs
         assert executions[-1]["transport"].miss_count == 0
         assert sum(executions[-1]["transport"].match_counts) > 0
         assert "Not automatically refreshed" in text(details(application, index * 2 + 1))
@@ -518,7 +538,7 @@ def test_no_previous_board_is_attached_to_a_later_plain_answer_or_error(monkeypa
     ask(application, plain["question"])
     messages = application.session_state["chat_messages"]
     assert messages[1] == original and "departure_view" not in messages[3] and "departure_view" not in messages[5]
-    assert len(application.tabs) == 2 and not application.chat_message[3].tabs and not application.chat_message[5].tabs
+    assert not application.tabs and not application.chat_message[3].expander and not application.chat_message[5].expander
 
 
 def test_followup_missing_estimate_never_reuses_the_previous_estimate(monkeypatch):
@@ -529,7 +549,7 @@ def test_followup_missing_estimate_never_reuses_the_previous_estimate(monkeypatc
     old = deepcopy(application.session_state["chat_messages"][1])
     ask(application, followup["question"])
     assert application.session_state["chat_messages"][1] == old
-    assert details(application).subheader[1].value == "11:02 am (estimated)"
+    assert details(application).subheader[1].value == "11:02 am · Est."
     assert details(application, 3).subheader[1].value == "Scheduled 11:01 am"
     assert "Real-time estimate unavailable." in text(details(application, 3))
     assert application.session_state["chat_messages"][-1]["departure_view"]["services"][0]["estimated_departure_utc"] is None
@@ -545,7 +565,7 @@ def test_reset_clears_messages_views_and_preferences_but_preserves_unrelated_sta
     fake, _ = install(monkeypatch, [item])
     application = ask(app(), item["question"])
     application.session_state["unrelated"] = {"preserve": True}
-    assert len(application.tabs) == 2
+    assert not application.tabs and cards(details(application))
     application.button(key="new_conversation").click().run()
     assert not application.exception and not application.tabs
     assert application.session_state["chat_messages"] == []
@@ -586,3 +606,225 @@ def test_diagnostic_toggle_keeps_saved_cards_and_does_not_refetch(monkeypatch):
     assert application.session_state["chat_messages"] == original and details(application)
     fake.assert_called_once()
     assert executions[0]["transport"].match_counts == counts
+
+
+def test_cards_are_primary_without_an_automatic_duplicate_narrative(monkeypatch):
+    item = plan("explicit_notice_details")
+    install(monkeypatch, [item])
+    application = ask(app(), item["question"])
+    board = details(application)
+    assert not application.tabs and len(cards(board)) == 1
+    assert not board.expander
+    assert application.session_state["chat_messages"][-1]["content"] == item["steps"][-1]["answer"]
+    assert "Broader notice details" not in text(board)
+    assert text(board).count("11:02 am · Est.") == 1
+    assert text(board).count("Est. = real-time estimate") == 1
+
+
+def test_mixed_tool_context_falls_back_to_visible_full_answer_and_keeps_snapshot_warnings(monkeypatch):
+    application = history(monkeypatch, saved("serious_alert_uncertain"))
+    message = application.session_state["chat_messages"][0]
+    message.update(content="Train details, plus an important separate line warning.", departure_context_incomplete=True)
+    application.run()
+    board = details(application, 0)
+    assert not cards(board) and not board.expander
+    assert "important separate line warning" in text(board)
+    assert "Potentially serious notice" in text(board)
+    assert "Checked 28 Nov 2026, 11:00 am" in text(board) and "Not automatically refreshed" in text(board)
+
+
+@pytest.mark.parametrize("seconds,status,estimated,label,color", [
+    (60, "late", "2026-11-28T00:02:00Z", "~1 min late", "gray"),
+    (120, "late", "2026-11-28T00:03:00Z", "~2 min late", "gray"),
+    (180, "late", "2026-11-28T00:04:00Z", "~3 min late", "orange"),
+    (245, "late", "2026-11-28T00:05:05Z", "~4 min late", "orange"),
+    (360, "late", "2026-11-28T00:07:00Z", "~6 min late", "red"),
+    (720, "late", "2026-11-28T00:13:00Z", "~12 min late", "red"),
+    (-30, "early", "2026-11-28T00:00:30Z", "Slightly early", "gray"),
+    (0, "matches_schedule", "2026-11-28T00:01:00Z", None, None),
+    (None, "unknown", None, None, None),
+])
+def test_native_delay_badges_have_text_icons_and_preserve_source_data(monkeypatch, seconds, status, estimated, label, color):
+    view = saved()
+    view["services"][0].update(delay_seconds=seconds, delay_status=status, estimated_departure_utc=estimated)
+    before = deepcopy(view)
+    badge_calls, original = [], st.badge
+
+    def badge(text, **kwargs):
+        badge_calls.append((text, kwargs))
+        return original(text, **kwargs)
+
+    monkeypatch.setattr(st, "badge", badge)
+    board = details(history(monkeypatch, view), 0)
+    if label is None:
+        assert badge_calls == []
+        assert "Scheduled 11:01 am" in text(board)
+        if estimated is None:
+            assert "Real-time estimate unavailable." in text(board) and "Est." not in text(board)
+        else:
+            assert "11:01 am · Est." in text(board) and "Matches schedule" not in text(board)
+    else:
+        assert len(badge_calls) == 1
+        actual, kwargs = badge_calls[0]
+        assert actual == label and kwargs["color"] == color
+        assert kwargs["icon"].startswith(":material/")
+        assert "Not official PTV classifications" in kwargs["help"]
+        assert "Est." in text(board) and "Scheduled 11:01 am" in text(board)
+    assert "arrival" not in text(board).lower() and "on time" not in text(board).lower()
+    assert view == before
+
+
+def test_missing_estimate_never_displays_a_stale_numeric_delay(monkeypatch):
+    view = saved()
+    view["services"][0]["estimated_departure_utc"] = None
+    # Historical input can be internally inconsistent. Do not turn its old
+    # numeric delay into a current estimate or indicator.
+    board = details(history(monkeypatch, view), 0)
+    assert "Scheduled 11:01 am" in text(board)
+    assert "Real-time estimate unavailable." in text(board)
+    assert "late" not in text(board).lower() and "badge[" not in text(board)
+
+
+def test_additional_context_flag_does_not_change_collector_publication_lifecycle():
+    collector = PresentationCollector()
+    collector.record_tool("get_line_disruptions", {"line_name": "Belgrave"}, {"ok": True}, object())
+    assert collector.has_additional_results and collector.snapshot is None
+    collector.reset()
+    assert not collector.has_additional_results
+    collector.publish()
+    collector.record_tool("get_line_disruptions", {"line_name": "Belgrave"}, {"ok": True}, object())
+    assert not collector.has_additional_results
+
+
+def test_no_space_destination_query_reaches_verified_cards_with_original_call_budgets(monkeypatch):
+    item = plan()
+    item["question"] = "next train from bayswater to boxhill"
+    fixture_text = json.dumps(item["fixture"]).replace("Richmond", "Bayswater").replace("Blackburn", "Box Hill")
+    item["fixture"] = json.loads(fixture_text)
+    item["fixture"]["responses"][0]["request"]["path"] = "/v3/search/bayswater"
+    item["steps"][0]["arguments"]["query"] = "bayswater"
+    item["steps"][1]["arguments"]["query"] = "boxhill"
+    _, executions = install(monkeypatch, [item])
+    application = ask(app(), item["question"])
+    snapshot = executions[0]["collector"].snapshot
+    assert snapshot.origin.stop_name == "Bayswater" and snapshot.destination.stop_name == "Box Hill"
+    assert snapshot.services[0].confirmed_destination_stop_id == snapshot.destination.stop_id
+    assert "Confirmed to stop at Box Hill" in text(details(application))
+    executions[0]["transport"].assert_all_used()
+    assert executions[0]["transport"].miss_count == 0
+    assert len(executions[0]["client"].requests) == len(item["steps"])
+
+
+def test_mixed_line_tool_result_preserves_full_narrative_without_hiding_board_warning(monkeypatch):
+    item = plan("serious_alert_uncertain")
+    item["steps"].insert(-1, {"tool": "get_line_disruptions", "arguments": {"line_name": "Belgrave"}})
+    item["steps"][-1]["answer"] += "\nSeparate route search returned no notice records; this does not guarantee normal operation."
+    lookup = Mock(return_value=LineDisruptions(line_name="Belgrave", status="no_records",
+        line=TrainRoute(route_id=9900, route_name="Belgrave", route_type=0)))
+    monkeypatch.setattr(line_disruption_service, "get_line_disruptions", lookup)
+    fake, executions = install(monkeypatch, [item])
+    application = ask(app(), item["question"])
+    message = application.session_state["chat_messages"][-1]
+    assert message["departure_context_incomplete"] is True and message["departure_view"]
+    board = details(application)
+    assert not cards(board) and not board.expander
+    assert "Separate route search returned no notice records" in text(board)
+    assert "Potentially serious notice" in text(board)
+    lookup.assert_called_once()
+    executions[0]["transport"].assert_all_used()
+    fake.assert_called_once()
+
+
+def test_multiple_train_badges_stay_with_their_own_platforms_and_times(monkeypatch):
+    view = saved("multiple_confirmed")
+    view["services"][1].update(delay_seconds=360, delay_status="late",
+        estimated_departure_utc="2026-11-28T00:09:00Z")
+    first, second = cards(details(history(monkeypatch, view), 0))
+    assert "Platform 9" in text(first) and "~1 min late" in text(first) and "11:02 am" in text(first)
+    assert "Platform 10" in text(second) and "~6 min late" in text(second) and "11:09 am" in text(second)
+    assert "~6 min late" not in text(first) and "~1 min late" not in text(second)
+
+
+@pytest.mark.parametrize("retrieved,expected", [
+    ("2025-12-31T13:02:00Z", "Checked 01 Jan 2026, 12:02 am"),
+    ("2026-07-01T00:00:00Z", "Checked 01 Jul 2026, 10:00 am"),
+    ("2026-04-04T15:30:00Z", "Checked 05 Apr 2026, 2:30 am AEDT"),
+    ("2026-04-04T16:30:00Z", "Checked 05 Apr 2026, 2:30 am AEST"),
+])
+def test_compact_header_always_keeps_original_melbourne_date_and_dst_identity(monkeypatch, retrieved, expected):
+    view = saved()
+    view["retrieved_at_utc"] = retrieved
+    application = history(monkeypatch, view)
+    header = details(application, 0).markdown[0].value
+    assert header == f"**1 confirmed train** · {expected}"
+    assert "Australia/Melbourne" not in header and "Snapshot checked" not in header
+    application.run()
+    assert details(application, 0).markdown[0].value == header
+    assert application.session_state["chat_messages"][0]["departure_view"]["retrieved_at_utc"] == retrieved
+
+
+@pytest.mark.parametrize("estimates_available", [True, False])
+def test_estimate_and_freshness_help_is_one_footer_below_all_cards(monkeypatch, estimates_available):
+    view = saved("multiple_confirmed")
+    if not estimates_available:
+        for row in view["services"]:
+            row.update(estimated_departure_utc=None, delay_seconds=None, delay_status="unknown")
+    board = details(history(monkeypatch, view), 0)
+    footer, = board.caption
+    assert "Not automatically refreshed." in footer.value
+    assert ("Est. = real-time estimate; times may change." in footer.value) is estimates_available
+    children = list(board.children.values())
+    assert children.index(footer) > max(children.index(card) for card in cards(board))
+    assert not board.expander
+    if not estimates_available:
+        assert all(card.subheader[0].value.startswith("Scheduled ") for card in cards(board))
+        assert "Est." not in text(board)
+
+
+def test_card_response_does_not_parse_or_repeat_the_original_markdown(monkeypatch):
+    item = plan()
+    original = "**Belgrave service** | Estimated 11:59 pm | Platform 99\nStops at Blackburn."
+    item["steps"][-1]["answer"] = original
+    fake, executions = install(monkeypatch, [item])
+    application = ask(app(), item["question"])
+    board = details(application)
+    assert "11:02 am · Est." in text(board) and "Platform 9" in text(board)
+    assert "11:59 pm" not in text(board) and "Platform 99" not in text(board)
+    assert not board.expander and len(cards(board)) == 1
+    assert application.session_state["chat_messages"][-1]["content"] == original
+    executions[0]["transport"].assert_all_used()
+    application.run()
+    fake.assert_called_once()
+
+
+@pytest.mark.parametrize("source", ["contextual", "route"])
+def test_existing_20a_indirect_serious_notice_stays_visible_without_claiming_train_impact(monkeypatch, source):
+    item = plan()
+    notice = deepcopy(DATA["notices"]["8102"])
+    departure_response = next(row for row in item["fixture"]["responses"] if "/departures/" in row["request"]["path"])
+    body = departure_response["response"]["body"]
+    if source == "contextual":
+        body["disruptions"] = {"8102": notice}
+    else:
+        # An unresolved linked ID triggers the existing route fallback once.
+        # The returned different ID is a route notice, not a direct association.
+        for row in body["departures"]:
+            row["disruption_ids"] = [8999]
+        item["fixture"]["responses"].append({"request": {"method": "GET", "path": "/v3/disruptions/route/2101", "query": {}},
+            "response": {"status_code": 200, "body": {"disruptions": {"metro_train": [notice]}}}})
+    fake, executions = install(monkeypatch, [item])
+    application = ask(app(), item["question"])
+    snapshot = executions[0]["collector"].snapshot
+    notice, = snapshot.notices
+    assert notice.sources == (source,) and not notice.associated_run_refs
+    assert notice.category == "serious_uncertain" and notice.impact_confirmed is False
+    board = details(application)
+    warning, = [item.value for item in board.warning if "Potentially serious notice" in item.value]
+    assert "Replacement buses notice" in warning and "service impact remain uncertain" in warning
+    assert "Planned" in warning and not board.expander
+    assert not any("cancelled" in item.value.lower() for item in board.markdown)
+    executions[0]["transport"].assert_all_used()
+    counts = executions[0]["transport"].match_counts
+    application.run()
+    assert executions[0]["transport"].match_counts == counts
+    fake.assert_called_once()

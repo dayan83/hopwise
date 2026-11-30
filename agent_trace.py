@@ -17,8 +17,10 @@ _RESULT_FIELDS = frozenset("""
     line_name line matches notices disruption route_scope status_group date_relation clarification
     relevance_category relevance_reason impact_kind focus_line_names explicit_access_warning
     presentation_priority retrieved_at_local
+    departure_window start_utc end_utc strictly_after time_filter_metadata source_records unverifiable_times complete_timetable
     timezone retrieved_at_utc board departures departure route_id route_name
     run_ref destination_name service_label direction_id scheduled_departure_utc
+    line_label travel_direction direction_label direction_evidence direction_reference_version reported_final_stop_name
     estimated_departure_utc platform_number disruption_ids scheduled_local
     estimated_local departure_time_description delay_seconds delay_status delay_description
     passenger_delay_description
@@ -47,7 +49,7 @@ _RESULT_FIELDS = frozenset("""
     selection_version raw_records parsed_records malformed_records timed_records unorderable_records
     unique_identities duplicate_excluded malformed_excluded unverifiable_excluded unorderable_excluded
     selected_candidates usable_records timed_window_excluded unorderable_outside_selection tied_window_excluded
-    selection_cutoff_utc coverage_scope upstream_complete
+    selection_cutoff_utc coverage_scope upstream_complete time_window_excluded
     incomplete_pattern_evidence scope candidate_outcomes annotated_outcomes
     subreason_counts phase_counts evidence_context_counts
     pattern_budget configured_policy initial_request_limit maximum_request_limit extension_time_allowance_seconds

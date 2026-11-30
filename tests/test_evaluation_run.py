@@ -81,6 +81,7 @@ def all_case_responses(*, fixture_miss_first=False, skip_case=None, usage=True):
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
+    monkeypatch.setenv("HOPWISE_ALLOWED_MODELS", "test-model,test")
     def forbidden(*args, **kwargs):
         pytest.fail("Evaluation unit tests must not create a live client, access PTV credentials or open a socket")
 
@@ -231,7 +232,7 @@ def test_cli_constructs_real_client_only_when_explicitly_invoked(tmp_path, monke
     factory.return_value.__enter__.return_value = successful_client()
     monkeypatch.setattr(run, "OpenAI", factory)
     monkeypatch.setattr(run, "RESULTS_DIR", tmp_path)
-    assert run.main(["--case", run.CASE_ID]) == 0
+    assert run.main(["--real-llm", "--model", "test-model", "--case", run.CASE_ID]) == 0
     factory.assert_called_once_with(timeout=30.0, max_retries=0)
     assert len(list(tmp_path.glob("*/result.json"))) == 1
     assert "Saved evaluation result:" in capsys.readouterr().out
@@ -243,7 +244,7 @@ def test_cli_failure_still_prints_saved_result_path(tmp_path, monkeypatch, capsy
     factory.return_value.__enter__.return_value = successful_client(limit=1)
     monkeypatch.setattr(run, "OpenAI", factory)
     monkeypatch.setattr(run, "RESULTS_DIR", tmp_path)
-    assert run.main(["--model", "test-model"]) == 1
+    assert run.main(["--real-llm", "--model", "test-model"]) == 1
     assert "fixture_miss" in capsys.readouterr().out
     assert len(list(tmp_path.glob("*/result.json"))) == 1
 
@@ -257,7 +258,7 @@ def test_help_and_invalid_cli_arguments_do_not_create_a_client(arguments, exit_c
 
 def test_missing_cli_configuration_stops_before_client_creation():
     with pytest.raises(SystemExit, match="OPENAI_API_KEY"):
-        run.main([])
+        run.main(["--real-llm", "--model", "test-model"])
 
 
 def test_real_sdk_can_be_recorded_with_mock_http_only(tmp_path):
@@ -448,7 +449,7 @@ def test_all_cli_saves_summary_and_returns_error_if_any_case_failed(tmp_path, mo
     factory.return_value.__enter__.return_value = ScriptedClient(all_case_responses(fixture_miss_first=True))
     monkeypatch.setattr(run, "OpenAI", factory)
     monkeypatch.setattr(run, "RESULTS_DIR", tmp_path)
-    assert run.main(["--all"]) == 1
+    assert run.main(["--real-llm", "--model", "test", "--all"]) == 1
     factory.assert_called_once_with(timeout=30.0, max_retries=0)
     assert len(list(tmp_path.glob("*/summary.json"))) == 1
     assert len(list(tmp_path.glob("*/cases/*/result.json"))) == CASE_COUNT

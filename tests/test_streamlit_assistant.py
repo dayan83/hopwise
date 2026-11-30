@@ -9,6 +9,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 import agent
+import app_safety
 import departure_service
 import ptv
 from conversation import ConversationState
@@ -25,10 +26,12 @@ BACKEND_DEPARTURES = departure_service.get_departures_with_disruptions
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
+    monkeypatch.setenv("HOPWISE_DUPLICATE_WINDOW_SECONDS", "0")
     def forbidden(*args, **kwargs):
         pytest.fail("UI tests must not load credentials, construct live clients or use the network")
 
     monkeypatch.setattr(agent, "OpenAI", forbidden)
+    monkeypatch.setattr(app_safety, "validate_startup", lambda: None)
     monkeypatch.setattr(agent, "load_dotenv", forbidden)
     monkeypatch.setattr(ptv.PTVConfig, "from_env", forbidden)
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", forbidden)
@@ -70,7 +73,7 @@ def test_empty_page_has_inline_input_and_only_informational_examples(assistant, 
     assert chat.proto.placeholder == "Ask about your train journey..."
     assert not chat.proto.is_auto_positioned_at_bottom
     assert chat in application.main.get("chat_input")
-    assert len(application.main.caption) == 1
+    assert len(application.main.caption) == 2  # Examples plus source/disclosure footer.
     assert "Flinders Street to Blackburn?" in application.main.caption[0].value
     assert "Any disruptions on the Belgrave line?" in application.main.caption[0].value
     assert [button.label for button in application.button] == ["New conversation"]
@@ -97,7 +100,7 @@ def test_first_submission_moves_input_to_bottom_and_preserves_exact_answer_once(
     assert not application.exception
     assert application.chat_input[0].proto.is_auto_positioned_at_bottom
     assert application.chat_input[0].proto.id == widget_id
-    assert not application.main.caption
+    assert all(not item.value.startswith("Examples:") for item in application.main.caption)
     expected = [{"role": "user", "content": QUESTION}, {"role": "assistant", "content": answer}]
     assert application.session_state["chat_messages"] == expected
     assert [message.name for message in application.chat_message] == ["user", "assistant"]

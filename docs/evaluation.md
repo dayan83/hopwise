@@ -73,21 +73,24 @@ client, model and business-logic paths.
 
 ## Running an evaluation
 
-Set `OPENAI_API_KEY` and `OPENAI_MODEL` in local configuration as described in the
+Set `OPENAI_API_KEY` and the model allowlist in local configuration as described in the
 [README](../README.md). Real-model evaluations are opt-in and incur API usage:
 
 ```sh
-uv run python -m evals.run --case richmond_30_seconds_late
+uv run python -m evals.run --case richmond_30_seconds_late --real-llm --model gpt-6.1-terra
 ```
 
 To run all fourteen cases sequentially:
 
 ```sh
-uv run python -m evals.run --all
+uv run python -m evals.run --all --real-llm --model gpt-6.1-terra
 ```
 
-`--case` and `--all` are mutually exclusive; `--model` overrides the configured
-model. Cases have independent agent state and fixed scenario times. A case failure
+`--case` and `--all` are mutually exclusive. Both `--real-llm` and `--model`
+are required; an omitted model never falls back to the environment. Without opt-in,
+this CLI exits without calls; use `evals.multiturn` for default scripted evaluation.
+See [API cost safety](api_cost_safety.md) for the allowlist and shared run request cap.
+Cases have independent agent state and fixed scenario times. A case failure
 is saved and does not prevent remaining cases from running.
 
 ```text
@@ -273,12 +276,12 @@ of real-model quality. Programmatic evaluations can still inject a
 
 Only `--real-llm` enables real OpenAI requests, using the existing Responses tool
 loop. This mode loads `.env` without overriding existing environment values and
-requires `OPENAI_API_KEY` plus `OPENAI_MODEL` or `--model`. Passing `--model` alone
+requires `OPENAI_API_KEY` plus an explicit allowlisted `--model`. Passing `--model` alone
 is rejected. No new models or PTV credentials are configured by the runner.
 
 ```sh
 # Calls OpenAI and incurs API costs; all PTV responses remain fixed fixtures.
-uv run python -m evals.multiturn --real-llm --all
+uv run python -m evals.multiturn --real-llm --model gpt-6.1-terra --all
 
 # One scenario, with an explicit model available to your OpenAI project.
 uv run python -m evals.multiturn --real-llm --scenario retain_station_context --model <model-id>
@@ -570,13 +573,13 @@ automated answer check. Every new `reviews.csv` leaves its 0–2 factual accurac
 grounding and relevance fields empty for a human reviewer.
 
 Real OpenAI evaluation requires deliberate opt-in and the existing environment
-configuration (`OPENAI_API_KEY`, `OPENAI_MODEL`). PTV still uses only these fixtures:
+configuration (`OPENAI_API_KEY`, `HOPWISE_ALLOWED_MODELS`) and an explicit model. PTV still uses only these fixtures:
 
 ```sh
-uv run --frozen python -m evals.multiturn --suite destination --all --real-llm
+uv run --frozen python -m evals.multiturn --suite destination --all --real-llm --model gpt-6.1-terra
 ```
 
-An optional `--model` override also requires `--real-llm`. The default scripted
+Both `--model` and `--real-llm` are mandatory for paid calls. The default scripted
 command never constructs an SDK client or loads credentials, even when keys exist.
 No real-model destination evaluation was executed during implementation. Scripted
 success verifies plumbing and checker discrimination; it does not measure LLM quality.

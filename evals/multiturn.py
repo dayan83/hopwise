@@ -22,7 +22,8 @@ from conversation import CONVERSATION_INSTRUCTIONS, ConversationState
 from evals.fixture_transport import FixtureMiss, FixtureTransport
 from evals.multiturn_checks import CHECKS_VERSION, check_isolation, score_scenario
 from evals.multiturn_review import summarize_reviews, write_review_template
-from evals.run import RecordingClient
+from evals.run import RecordingClient, paid_usage
+from model_safety import EvaluationBudget, ModelSafetyError, PaidClient, evaluation_limit, validate_model
 
 
 EVALS = Path(__file__).resolve().parent
@@ -189,6 +190,7 @@ def _run_turn(spec, scenario_id, state, client_factory, model, dataset_path, run
         if recording is not None and isinstance(recording.question_sent, str) else None,
         "requested_tool_calls": recording.requested_tool_calls if recording is not None else [],
         "execution_trace": trace.as_dict(), "model_responses": recording.model_responses if recording is not None else [],
+        "paid_usage": paid_usage(recording) if recording is not None else None,
         "fixture": spec["fixture"], "fixture_id": fixture.scenario_id if fixture is not None else None,
         "as_of_utc": spec["as_of_utc"], "started_at_utc": started.isoformat(),
         "model_requested": redact_text(model, secrets=secrets), **_usage(responses),
@@ -213,7 +215,7 @@ def run_scenario(scenario, *, client_factory, model, dataset_path, run_id, check
 
 def run_suite(*, client_factory=None, model="scripted-offline", dataset_path=DATASET_PATH,
               scripts_path=SCRIPTS_PATH, results_dir=RESULTS_DIR, scenario_id=None,
-              execution_mode=None, check_answers=False):
+              execution_mode=None, check_answers=False, paid_budget=None):
     dataset_path = Path(dataset_path)
     dataset = load_dataset(dataset_path)
     check_answers = check_answers or dataset.get("answer_checks_required", False)
@@ -247,6 +249,8 @@ def run_suite(*, client_factory=None, model="scripted-offline", dataset_path=DAT
         "schema_version": 2, "checks_version": CHECKS_VERSION, "run_id": run_id,
         "started_at_utc": started.isoformat(), "duration_seconds": round(perf_counter() - timer, 6),
         "mode": mode, "answer_checks_enabled": check_answers,
+        "paid_usage": ({"usage_run_id": paid_budget.run_id, "max_model_requests": paid_budget.limit,
+                        "model_requests_reserved": paid_budget.requests} if paid_budget is not None else None),
         "dataset": dataset_path.name, "dataset_version": dataset["dataset_version"], "dataset_sha256": _hash(dataset_path),
         "scripts_sha256": _hash(scripts_path) if scripted else None,
         "configuration": {"model_requested": redact_text(model), "max_tool_rounds": MAX_TOOL_ROUNDS,
@@ -274,24 +278,27 @@ def run_suite(*, client_factory=None, model="scripted-offline", dataset_path=DAT
 
 
 def run_real_suite(*, enabled=False, model=None, scenario_id=None, results_dir=RESULTS_DIR,
-                   dataset_path=DATASET_PATH):
+                   dataset_path=DATASET_PATH, max_model_requests=None):
     """Only this explicit boundary loads credentials and constructs an SDK client."""
     if enabled is not True:
         raise ValueError("Real-LLM evaluations require explicit --real-llm opt-in")
+    if not isinstance(model, str) or not model.strip():
+        raise ModelSafetyError("Real-LLM evaluations require an explicit --model; OPENAI_MODEL is not used.")
     dataset = load_dataset(dataset_path)
     if scenario_id is not None and scenario_id not in {item["scenario_id"] for item in dataset["scenarios"]}:
         raise ValueError("Unknown multi-turn scenario")
     load_dotenv(EVALS.parent / ".env", override=False)
-    selected_model = (model if model is not None else os.environ.get("OPENAI_MODEL", "")).strip()
+    selected_model = validate_model(model)
+    budget = EvaluationBudget(evaluation_limit(max_model_requests))
     if not os.environ.get("OPENAI_API_KEY", "").strip():
         raise ValueError("Missing required environment variable: OPENAI_API_KEY")
-    if not selected_model:
-        raise ValueError("Set OPENAI_MODEL or pass --model")
+    print(f"PAID OpenAI calls enabled: model={selected_model}; maximum {budget.limit} model requests for this run. PTV uses fixtures only.")
     with OpenAI(timeout=30.0, max_retries=0) as client:
-        return run_suite(client_factory=lambda scenario, turn: client, model=selected_model,
+        protected = PaidClient(client, budget=budget)
+        return run_suite(client_factory=lambda scenario, turn: protected, model=selected_model,
                          scenario_id=scenario_id, results_dir=results_dir,
                          dataset_path=dataset_path,
-                         execution_mode="real-llm", check_answers=True)
+                         execution_mode="real-llm", check_answers=True, paid_budget=budget)
 
 
 def main(argv=None):
@@ -302,11 +309,14 @@ def main(argv=None):
     group.add_argument("--review-run", type=Path, help="Summarize edited reviews.csv for a saved run, fully offline.")
     parser.add_argument("--suite", choices=SUITES, default="basic", help="Golden suite; the existing basic suite remains the default.")
     parser.add_argument("--real-llm", action="store_true", help="Explicitly enable paid OpenAI calls; PTV stays on fixed fixtures.")
-    parser.add_argument("--model", help="Real Responses model, defaults to OPENAI_MODEL; requires --real-llm.")
+    parser.add_argument("--model", help="Explicit real Responses model; required with --real-llm.")
+    parser.add_argument("--max-model-requests", type=int, help="Paid request cap across every scenario/turn in this run.")
     parser.add_argument("--results-dir", type=Path, help="Override the selected suite's result directory.")
     args = parser.parse_args(argv)
-    if args.model is not None and not args.real_llm:
-        parser.error("--model requires explicit --real-llm opt-in")
+    if (args.model is not None or args.max_model_requests is not None) and not args.real_llm:
+        parser.error("--model / --max-model-requests require explicit --real-llm opt-in")
+    if args.real_llm and not args.model:
+        parser.error("--real-llm requires an explicit --model (OPENAI_MODEL is not used).")
     if args.review_run is not None and args.real_llm:
         parser.error("--review-run is offline and cannot be combined with --real-llm")
     dataset_path, scripts_path, default_results = SUITES[args.suite]
@@ -318,14 +328,16 @@ def main(argv=None):
             print("Review summary: " + str(args.review_run / "review_summary.json"))
             return 0
         summary = (run_real_suite(enabled=True, model=args.model, scenario_id=args.scenario, results_dir=results_dir,
-                                  dataset_path=dataset_path)
+                                  dataset_path=dataset_path, max_model_requests=args.max_model_requests)
                    if args.real_llm else run_suite(results_dir=results_dir, scenario_id=args.scenario,
                                                   dataset_path=dataset_path, scripts_path=scripts_path,
                                                   check_answers=args.suite == "destination"))
     except APIError:
         raise SystemExit("Unable to initialize the OpenAI evaluation client.") from None
+    except ModelSafetyError as error:
+        raise SystemExit(str(error)) from None
     except (OSError, ValueError, KeyError, TypeError):
-        raise SystemExit("Unable to run evaluations or review. Check dataset, output directory and review labels; real mode also requires OPENAI_API_KEY and OPENAI_MODEL or --model.") from None
+        raise SystemExit("Unable to run evaluations or review. Check dataset, output directory and review labels; real mode also requires OPENAI_API_KEY and explicit --model.") from None
     print(f"Scenarios passed: {summary['scenarios_passed']}/{summary['scenarios_attempted']}; turn errors: {summary['turns_with_errors']}; fixture misses: {summary['fixture_misses']}")
     print("Results: " + str(results_dir / summary["run_id"] / "summary.json"))
     if summary["answer_checks_enabled"]:

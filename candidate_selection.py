@@ -7,6 +7,7 @@ from datetime import datetime
 from pydantic import TypeAdapter, ValidationError
 
 from models import CandidateBufferDiagnostics, Departure, OptionalTimestamp, StopIdentifier
+from departure_time import DepartureWindow
 
 
 _TIME = TypeAdapter(OptionalTimestamp)
@@ -46,7 +47,7 @@ def _trusted_time(record):
 
 
 def select_destination_candidates(records: list, *, origin_stop_id: int, limit: int,
-                                  reference_time: datetime) -> CandidateSelection:
+                                  reference_time: datetime, departure_window: DepartureWindow | None = None) -> CandidateSelection:
     """Inspect every received record, then select a stable, timed upcoming window.
 
     Unverifiable records do not consume verification slots, but remain explicit
@@ -88,6 +89,9 @@ def select_destination_candidates(records: list, *, origin_stop_id: int, limit: 
     for index, (departure, _, time) in enumerate(inspected):
         if time is not None and time < reference_time:
             stats.past_excluded += 1
+            continue
+        if departure_window is not None and time is not None and not departure_window.contains(time, now=reference_time):
+            stats.time_window_excluded += 1
             continue
         if index in duplicates:
             stats.duplicate_excluded += 1

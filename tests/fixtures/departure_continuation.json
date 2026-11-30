@@ -1,0 +1,21 @@
+{
+  "case_id": "bayswater_box_hill_after_four_continuation",
+  "as_of_utc": "2026-11-30T02:00:00+00:00",
+  "notes": "Synthetic IDs only. Melbourne AEDT is UTC+11. Original window after 16:00 local is after 05:00 UTC. Offsets are seconds after 02:00 UTC. Expected services are independently authored; no live API data or production label calculation.",
+  "source_count": 8,
+  "time_overrides": {
+    "0": {"scheduled": 10980},
+    "1": {"scheduled": 12480},
+    "2": {"scheduled": 13380},
+    "3": {"scheduled": 14280},
+    "4": {"scheduled": 15180},
+    "5": {"scheduled": 16080},
+    "6": {"scheduled": 16980},
+    "7": {"scheduled": 17880}
+  },
+  "turns": [
+    {"question": "How about after 4pm today?", "limit": 3, "runs": ["bench-0", "bench-1", "bench-2"], "scheduled_utc": ["2026-11-30T05:03:00+00:00", "2026-11-30T05:28:00+00:00", "2026-11-30T05:43:00+00:00"]},
+    {"question": "Show me two more", "limit": 2, "runs": ["bench-3", "bench-4"], "scheduled_utc": ["2026-11-30T05:58:00+00:00", "2026-11-30T06:13:00+00:00"]},
+    {"question": "Show me two more", "limit": 2, "runs": ["bench-5", "bench-6"], "scheduled_utc": ["2026-11-30T06:28:00+00:00", "2026-11-30T06:43:00+00:00"]}
+  ]
+}

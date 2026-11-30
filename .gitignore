@@ -22,5 +22,12 @@ Thumbs.db
 .env.*
 !.env.example
 
+# Local Streamlit credentials; config.toml contains only safe UI settings.
+.streamlit/secrets.toml
+.streamlit/secrets.*.toml
+
 # Generated evaluation executions
 /evals/results/
+
+# Sanitized local operational usage records (never release content).
+/logs/

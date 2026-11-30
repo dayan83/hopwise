@@ -142,7 +142,9 @@ def test_service_labels_times_platforms_and_stop_proof_remain_attached(origin, d
     answer, result, spec, client = run_board(labels, origin=origin, destination=destination)
     for index, row in enumerate(result['board']['departures']):
         departure = row['departure']
-        assert departure['service_label'] == (f'{labels[index]} service' if labels[index] else None)
+        expected = ('Synthetic line · Towards city' if labels[index] == 'Parliament' else
+                    f'To {labels[index]}' if labels[index] else None)
+        assert departure['service_label'] == expected
         assert departure['destination_name'] == labels[index]
         assert departure['scheduled_departure_utc'] == TIMES[index][0]
         assert departure['estimated_departure_utc'] == TIMES[index][1]
@@ -267,7 +269,7 @@ def test_train_identification_policy_keeps_passenger_destination_and_proof_disti
     for text in ('Python-provided service_label verbatim', 'give each its own prominent label, time, platform',
                  "not independent proof of a physical terminus or train headsign", 'do not manufacture a label',
                  'never group distinct trains into one shared label', 'Only returned confirmed matches',
-                 "such as 'Belgrave service'", "do not append '-bound' to the supplied label"):
+                 "such as 'Belgrave line · Towards city'", "Do not append '-bound' to the supplied label"):
         assert text in policy
 
 

@@ -7,6 +7,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, m
 
 from agent_trace import redact_text
 from models import Departure, Disruption, Identifier, StopIdentifier
+from departure_time import DepartureWindow
 
 
 class _PresentationModel(BaseModel):
@@ -21,6 +22,12 @@ class PresentedStation(_PresentationModel):
 class PresentedService(_PresentationModel):
     run_ref: str | None
     service_label: str | None
+    line_label: str | None = None
+    travel_direction: Literal["cityward", "outbound", "unknown"] = "unknown"
+    direction_label: str | None = None
+    direction_evidence: str | None = None
+    direction_reference_version: str | None = None
+    reported_final_stop_name: str | None = None
     # PTV's run label, not the passenger destination or verified physical terminus.
     destination_name: str | None
     scheduled_departure_utc: AwareDatetime | None
@@ -71,6 +78,7 @@ class DepartureSnapshot(_PresentationModel):
     passenger_search_description: str | None
     notices: tuple[PresentedNotice, ...]
     all_clear_supported: Literal[False] = False
+    departure_window: DepartureWindow | None = None
 
     @model_validator(mode="after")
     def validate_scope(self):
@@ -175,6 +183,11 @@ def _departure_snapshot(name, arguments, result, context, secrets):
             raise ValueError("Departure has a different boarding station")
         services.append(PresentedService(
             run_ref=_text(departure.run_ref, secrets), service_label=_text(raw["service_label"], secrets),
+            line_label=_text(raw.get("line_label"), secrets), travel_direction=raw.get("travel_direction", "unknown"),
+            direction_label=_text(raw.get("direction_label"), secrets),
+            direction_evidence=_text(raw.get("direction_evidence"), secrets),
+            direction_reference_version=_text(raw.get("direction_reference_version"), secrets),
+            reported_final_stop_name=_text(raw.get("reported_final_stop_name"), secrets),
             destination_name=_text(departure.destination_name, secrets),
             scheduled_departure_utc=departure.scheduled_departure_utc,
             estimated_departure_utc=departure.estimated_departure_utc,
@@ -191,8 +204,10 @@ def _departure_snapshot(name, arguments, result, context, secrets):
         retrieved_at_utc=_timestamp(result["checked_at_utc" if destination_board else "retrieved_at_utc"]),
         requested_count=arguments["limit"], status=result["status"] if destination_board else "ok",
         services=tuple(services), passenger_search_description=(
-            _text(result["passenger_search_description"], secrets) if destination_board else None),
-        notices=_notices(board, secrets))
+            _text(result["passenger_search_description"], secrets) if destination_board else
+            _text(result.get("passenger_search_description"), secrets)),
+        notices=_notices(board, secrets), departure_window=(
+            DepartureWindow.model_validate(result["departure_window"]) if result.get("departure_window") is not None else None))
 
 
 class PresentationCollector:
@@ -216,6 +231,7 @@ class PresentationCollector:
         self._blocked = False
         self._departure_attempts = 0
         self._active = True
+        self.has_additional_results = False
 
     def discard(self):
         self._published = self._pending = None
@@ -231,6 +247,9 @@ class PresentationCollector:
     def record_tool(self, name, arguments, result, context, *, secrets=()):
         if not self._active or self._blocked:
             return
+        # UI-only coverage flag; snapshot projection/publication stays unchanged.
+        if name not in {"search_stations", "get_departures_with_disruptions", "get_departures_to_destination"}:
+            self.has_additional_results = True
         if (not isinstance(arguments, dict) or not isinstance(result, dict)
                 or result.get("ok") is not True or result.get("error") is not None
                 or name == "search_stations" and getattr(context, "selected_station", None) is None

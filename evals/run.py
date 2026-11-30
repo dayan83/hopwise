@@ -18,6 +18,8 @@ from agent import AgentError, INSTRUCTIONS, MAX_TOOL_ROUNDS, answer_question
 from agent_tools import TOOL_DEFINITIONS
 from agent_trace import AgentTrace, redact_text
 from evals.fixture_transport import FixtureMiss, FixtureTransport
+from model_safety import (EvaluationBudget, ModelSafetyError, PaidClient,
+                          evaluation_limit, paid_boundary, protect_client, validate_model)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -40,7 +42,7 @@ class RecordingClient:
     """Observe selected response metadata without changing the SDK response."""
 
     def __init__(self, client):
-        self._client = client
+        self._client = protect_client(client)
         self.responses = self
         self.requested_tool_calls = []
         self.model_responses = []
@@ -145,6 +147,13 @@ def _configuration(model, secrets):
     }
 
 
+def paid_usage(client):
+    boundary = paid_boundary(client)
+    budget = boundary.budget if isinstance(boundary, PaidClient) else None
+    return ({"usage_run_id": budget.run_id, "max_model_requests": budget.limit,
+             "model_requests_reserved": budget.requests} if budget is not None else None)
+
+
 def _write_json(path, value):
     try:
         path.write_text(json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
@@ -212,6 +221,7 @@ def run_case(case_id: str, *, client, model: str, dataset_path: Path = DATASET_P
         "dataset_version": _safe_value(dataset.get("dataset_version"), secrets),
         "scenario": {"fixture": redact_text(case["fixture"], secrets=secrets), "as_of_utc": fixture.as_of_utc.isoformat()},
         "configuration": _configuration(model, secrets),
+        "paid_usage": paid_usage(client),
         "requested_tool_calls": recording.requested_tool_calls,
         "execution_trace": trace.as_dict(),
         "final_answer": redact_text(answer, secrets=secrets) if answer is not None else None,
@@ -315,6 +325,7 @@ def run_all(*, client, model: str, dataset_path: Path = DATASET_PATH,
         "cases_without_retained_metadata": sum(case["error_code"] == "case_setup_error" for case in summary["cases"]),
     }
     summary["duration_seconds"] = round(perf_counter() - timer, 6)
+    summary["paid_usage"] = paid_usage(client)
     _write_json(run_dir / "summary.json", summary)
     return summary
 
@@ -324,8 +335,14 @@ def main(argv=None) -> int:
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--case", help="One dataset case; defaults to richmond_30_seconds_late.")
     selection.add_argument("--all", dest="all_cases", action="store_true", help="Run all dataset cases sequentially.")
-    parser.add_argument("--model", help="Responses model; defaults to OPENAI_MODEL.")
+    parser.add_argument("--real-llm", action="store_true", help="Explicitly enable paid OpenAI calls; PTV remains fixture-only.")
+    parser.add_argument("--model", help="Explicit Responses model; required with --real-llm.")
+    parser.add_argument("--max-model-requests", type=int, help="Paid requests across the entire run (default: HOPWISE_EVAL_MAX_MODEL_REQUESTS or 100).")
     args = parser.parse_args(argv)
+    if not args.real_llm:
+        parser.error("Paid evaluations are disabled. Use --real-llm --model MODEL explicitly. Offline scripted suites: python -m evals.multiturn or python -m evals.answer_quality.")
+    if not args.model or not args.model.strip():
+        parser.error("--real-llm requires an explicit --model (OPENAI_MODEL is not used).")
     try:
         dataset = _load_dataset(DATASET_PATH)
     except ValueError:
@@ -333,13 +350,17 @@ def main(argv=None) -> int:
     if args.case is not None and args.case not in {case["case_id"] for case in dataset["cases"]}:
         parser.error("Unknown evaluation case ID.")
     load_dotenv(PROJECT_ROOT / ".env", override=False)
-    model = (args.model if args.model is not None else os.environ.get("OPENAI_MODEL", "")).strip()
+    try:
+        model = validate_model(args.model)
+        budget = EvaluationBudget(evaluation_limit(args.max_model_requests))
+    except ModelSafetyError as error:
+        raise SystemExit(str(error)) from None
     if not os.environ.get("OPENAI_API_KEY", "").strip():
         raise SystemExit("Missing required environment variable: OPENAI_API_KEY")
-    if not model:
-        raise SystemExit("Set OPENAI_MODEL or pass --model.")
+    print(f"PAID OpenAI calls enabled: model={model}; maximum {budget.limit} model requests for this run. PTV uses fixtures only.")
     try:
         with OpenAI(timeout=30.0, max_retries=0) as client:
+            client = PaidClient(client, budget=budget)
             if args.all_cases:
                 summary = run_all(client=client, model=model)
             else:

@@ -1,5 +1,10 @@
 # Architecture
 
+Departure-time constraints now flow through caller-owned conversation/tool
+context into the existing services and PTV `date_utc`, without new tool schemas.
+See [departure-time constraints](departure_time_constraints.md) for the validated
+window model, date/DST rules, candidate filtering and coverage limitations.
+
 [Back to the project](../README.md) | [Evaluation](evaluation.md)
 
 Hopwise separates transport data, deterministic interpretation and presentation.
@@ -590,13 +595,17 @@ describes these as separate fields; the run name is not an observation of a
 physical train headsign.
 
 Answers lead with the passenger journey. Inside each confirmed service block,
-the adapter's `service_label` now makes the PTV-listed run destination prominent:
+the 19B.1 baseline adapter's `service_label` made the PTV-listed run destination prominent:
 **Belgrave service** for Richmond → Blackburn, or **Parliament service**
 for Bayswater → Ringwood. It is derived solely from a nonblank `destination_name`;
 missing names produce `null` and no label is invented from a line or requested stop.
 The formatter does not append "-bound"; the original PTV destination field is retained.
 The label still identifies a PTV-listed service, not an observed headsign or a
 separately verified terminus.
+
+Increment 20D.2 replaces this baseline formatter with the evidence-based shared
+helper described at the end of this document. Historical answers and snapshots
+retain the labels originally stored with them.
 
 The block then shows the supplied departure time and platform, scheduled reference
 and timing/delay wording, followed by **Confirmed to stop at Blackburn** (or the
@@ -1427,15 +1436,21 @@ The collector itself is never stored in session state. A failed, ambiguous or
 competing-board turn has no view, even when an earlier turn has one.
 
 On rendering, the app validates the saved JSON through `DepartureSnapshot`.
-Messages without a valid view keep ordinary Markdown/error rendering. Valid views,
-including successful empty boards, have native **Answer** and **Train details**
-tabs; Answer is first/default and retains the exact agent text.
+Messages without a valid view keep ordinary Markdown/error rendering. Since
+20E.1, valid nonempty departure views render cards directly, without tabs. Since
+20E.2, the original agent text stays stored but is not automatically duplicated
+in an expander alongside a covered board. Empty
+boards retain conversational rendering plus check time and structured warnings.
+If another tool contributes material outside the board (for example line
+disruptions), an additive collector coverage flag selects full-answer rendering
+with snapshot context instead; projection/publication and the string API remain unchanged.
 
 `streamlit_cards.py` renders only the saved model using bordered native containers.
 It reuses `passenger_time()` with the original retrieval timestamp for Melbourne
 time/date/DST formatting, without reading a new clock. Estimates are prominent,
-schedules remain labelled, missing fields stay unavailable and the supplied delay
-description is displayed without calculation. Source service order is preserved.
+schedules remain labelled and missing fields stay unavailable. Compact badge
+wording uses existing delay seconds/status and shared display rounding, without
+recalculating timestamp differences. Source service order is preserved.
 Ordinary boards make no destination-stop claims; destination boards display only
 the already verified returned matches and their existing search qualification once.
 
@@ -1446,35 +1461,120 @@ neither category establishes a specific train delay/cancellation. Unresolved not
 IDs receive an availability warning; an empty selected list produces no all-clear.
 
 Each board shows its original check date/time and says it is a snapshot that is not
-automatically refreshed. Reruns, tab display and diagnostic controls only render
+automatically refreshed. Reruns and diagnostic controls only render
 saved data; they do not call tools or change previous messages. New conversation
 clears the messages and attached views together, with existing preference and trace
 reset behaviour preserved. Independent Streamlit sessions retain separate histories.
 
-The Answer tab still contains the full conversational answer, so departure details
-are deliberately available in two alternate views. Cards are not an independent
-live departure board. Browser/mobile layout and tab selection should be inspected
-manually; long selected warnings are intentionally kept visible in this increment.
+The primary area has one departure list. Cards are not
+an independent live board. Browser/mobile layout and light/dark presentation
+should be inspected manually; long selected warnings remain visible outside expansion.
 
 ### Compact Train details layout (20B.4)
 
 The renderer uses a small native container gap and two wrapping columns for the
 prominent departure time and platform. Service identity stays immediately below;
-the supplied delay description, labelled schedule and verified destination stop
-are grouped into one normal-size text block. No timing interpretation or value is
-recalculated. Missing estimates retain the scheduled heading and explicit
+labelled schedule and verified destination stop use normal-size text, with a
+compact delay badge. No underlying timing difference is recalculated. Missing estimates retain the scheduled heading and explicit
 unavailability message; missing platforms and labels retain neutral fallbacks.
 
 The board header counts the actual displayed rows: destination boards say
-"confirmed services shown", while ordinary boards say "departures shown". These
+"confirmed trains", while ordinary boards say "departures shown". These
 counts make no global completeness or earliest-service claim. The original
-snapshot check timestamp and no-automatic-refresh message use readable text.
+snapshot check date/time shares one compact line with the count. The estimate
+explanation and no-automatic-refresh message form one footer below the cards.
+Zero-delay badges are omitted; both source timestamps remain visible.
 
 Search qualifications are displayed verbatim once. The presentation snapshot has
 no separate ordering counters with which to safely shorten earlier, same-time,
 later or source-coverage uncertainty. No passenger-text parsing is introduced.
 Main notices retain visible titles, full descriptions, original status and the
 journey-relevant versus serious-uncertain distinction in a compact warning block;
-no material warning text is moved behind an expander. Answer remains first/default,
-and message storage, diagnostics and backend behaviour are unchanged. Native
+no material selected warning text is moved behind an expander. The 20E.1 single
+response view replaces the earlier tab layout; message content, diagnostics and backend behaviour are preserved. Native
 column stacking is enabled for mobile; visual fit still needs browser inspection.
+The 20E.2 header/favicon use unchanged local owner-supplied PNG assets. Broader
+`on_request` notice expansion is deferred until validated request/scope metadata
+can preserve 20A's explicit-request policy; existing main indirect warnings and
+full-text mixed-tool responses are retained.
+
+### Evidence-based passenger direction labels (20D.2)
+
+`departure_presentation.service_description()` is the single deterministic formatter
+used by `_board_output()` for ordinary and destination boards. It preserves the
+original departure's `destination_name`, `route_name` and identifiers. Tool records,
+sanitized traces and immutable presentation rows receive the same `service_label`,
+`line_label`, `travel_direction`, `direction_label`, `direction_evidence`,
+`direction_reference_version` and `reported_final_stop_name`. Streamlit's renderer
+and layout are unchanged: they display the saved label directly.
+
+The only new reference is [city_direction_reference.json](../data/city_direction_reference.json),
+version 0.1.0, reviewed 29 November 2026. Its source is Transport Victoria's
+[City Loop and Metro Tunnel station guidance](https://transport.vic.gov.au/help-and-support/other-public-transport-help/city-loop-and-metro-tunnel-stations).
+It identifies five named CBD stations, not an ordered rail network. No numeric
+PTV direction ID, route ID, branch order or advertised destination implies direction.
+Metro Tunnel station names are explicitly outside this reference's coverage.
+
+Destination candidates retain a reference to their already fetched stopping pattern
+in an excluded internal field. This adds no HTTP calls, does not change the cache
+key or budgets and does not serialize complete patterns into tools, traces or
+snapshots. The existing pure `verify_destination()` checks run/route/direction
+identity, boarding time and served-stop ordering; the presentation helper reuses it
+without changing any requested-stop verification outcome.
+
+| Evidence | Direction and passenger label |
+| --- | --- |
+| Validated suburban boarding record and a served CBD stop later in the same run, without observed CBD stops before boarding | `cityward`; `<PTV line name> line · Towards city` when a line name is provided. An onward city stop can establish direction even when the endpoint remains unverified. |
+| A validated CBD stop before boarding and a verified onward non-CBD stop matching the advertised destination | `outbound`; `<PTV line name> line · Towards Belgrave`, Lilydale or the supplied supported name. |
+| Fully accounted PTV run endpoint matching the advertised name, without sufficient cityward/outbound evidence | `unknown`; `To Ringwood`, for example. This identifies the reported run endpoint, not the physical train's eventual terminus or actual operation. |
+| Ordinary boards, unknown identity/order, ambiguous station names, city stops on both sides, CBD boarding or Metro Tunnel evidence | `unknown`; `Destination shown by PTV: Parliament`, for example. Missing advertised names stay missing unless independent direction evidence supports a label. |
+
+Endpoint reporting requires the existing verifier's complete negative self-stop
+case at the boarding occurrence, followed by positive service of the reported final
+stop. A requested-stop positive alone never supplies endpoint completeness. A
+short-working Bayswater–Ringwood run without any city evidence can therefore be
+labelled `To Ringwood` while its cityward/outbound classification stays unknown;
+no undocumented corridor order is filled in. A route name is kept separate from
+the advertised destination, so shared corridors need not share one destination.
+
+The helper does not determine City Loop routing, physical headsigns, guaranteed
+operation or continuation beyond a PTV run boundary. In particular, `Towards city`
+does not imply a Loop traversal, direct travel to Flinders Street or confirmation
+of any additional passenger stop. Agent instructions preserve the supplied direction
+and those distinctions. Only the unchanged destination tool's returned matches
+provide requested-stop confirmation.
+
+Presentation fields have backward-compatible defaults; old JSON snapshots retain
+their original labels and are never reclassified during rendering. Updated tests
+change only the intentional label-format assertions. Existing golden datasets,
+fixtures, scoring rules, scripted answers and saved results are preserved. Their
+scripted suites validate historical factual behaviour, not the real model's adoption
+of the new labels. A focused direction-evaluation dataset is the next useful step.
+
+### Passenger-friendly advertised-name fallbacks (20D.3)
+
+The initial fallback in `service_description()` now uses familiar advertised
+service names. The evidence-based cityward, outbound and reported-endpoint branches
+are unchanged; the formatter does not promote a fallback into verified direction.
+
+- A nonblank name matching the existing reference's Parliament, Southern Cross,
+  Flinders Street, Flagstaff or Melbourne Central becomes `<name> (PTV destination)`.
+- Every other nonblank advertised name becomes `<name> service`, including
+  Belgrave, Lilydale, Glen Waverley and Sandringham. This is a service-identification
+  convention, not a new geographic classification or independently verified terminus.
+- Missing/blank destination names retain the existing `null` label fallback unless
+  independent pattern evidence supplies a direction description. Missing route
+  names are not filled from the advertised or passenger destination.
+
+Matching ignores case and surrounding whitespace for presentation; original PTV
+fields are preserved. No new station list, network order or routing inference is
+introduced. Unknown or conflicting pattern evidence still yields unknown direction
+even when the advertised service label is familiar. Ringwood–Bayswater can therefore
+show `Belgrave service` without asserting outbound direction or termination.
+
+The agent receives the same supplied label as the presentation snapshot, with
+instructions not to turn advertised-name fallbacks into `Towards` or `To` claims.
+Streamlit still renders stored labels directly. Historical `Parliament service`
+and `Destination shown by PTV: Parliament` snapshots remain unchanged. New offline
+tests exercise both historical formats and current tool/card consistency, with exact
+request counts and preserved stopping-pattern verification, ordering and budgets.

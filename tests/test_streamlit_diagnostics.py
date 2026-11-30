@@ -11,6 +11,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 import agent
+import app_safety
 import agent_trace
 from agent_trace import AgentTrace
 from evals.fixture_transport import FixtureTransport
@@ -35,9 +36,11 @@ DIAGNOSTICS = {
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
+    monkeypatch.setenv("HOPWISE_DUPLICATE_WINDOW_SECONDS", "0")
     def forbidden(*args, **kwargs):
         pytest.fail("Streamlit diagnostics tests must not load credentials or call live APIs")
     monkeypatch.setattr(agent, "OpenAI", forbidden)
+    monkeypatch.setattr(app_safety, "validate_startup", lambda: None)
     monkeypatch.setattr(agent, "load_dotenv", forbidden)
     monkeypatch.setattr(PTVConfig, "from_env", forbidden)
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", forbidden)

@@ -1,6 +1,8 @@
 """Hopwise's passenger chat interface; transport logic stays in the existing agent."""
 
 import json
+from copy import copy
+from pathlib import Path
 
 from pydantic import ValidationError
 import streamlit as st
@@ -8,9 +10,13 @@ import streamlit as st
 from agent import AgentError, answer_question_from_env
 from agent_presentation import DepartureSnapshot, PresentationCollector
 from agent_trace import AgentTrace
+from app_safety import validate_startup
 from conversation import ConversationState
-from ptv import PTVRequestError
-from streamlit_cards import render_train_details
+from ptv import PTVRequestError, PTVTimeoutError
+from safe_logging import report_failure
+from operational_metrics import mark_failure, question_metrics
+from usage_controls import QuestionRejected, SessionGuard, SUBMISSION_MESSAGES, UsageLimits
+from streamlit_cards import render_board_footer, render_board_header, render_board_notices, render_train_details
 from streamlit_diagnostics import (CAPTURES_KEY, SELECTION_KEY, capture_snapshot,
                                    clear_captures, retain_snapshot, snapshot_json)
 
@@ -18,6 +24,7 @@ from streamlit_diagnostics import (CAPTURES_KEY, SELECTION_KEY, capture_snapshot
 CHAT_PLACEHOLDER = "Ask about your train journey..."
 EXAMPLES = ('Examples: "Next train from Flinders Street to Blackburn?" · '
             '"Any disruptions on the Belgrave line?"')
+ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 
 
 def _render_message(message):
@@ -34,11 +41,15 @@ def _render_message(message):
     if view is None:
         st.markdown(message["content"])
         return
-    answer_tab, details_tab = st.tabs(["Answer", "Train details"])
-    with answer_tab:
-        st.markdown(message["content"])
-    with details_tab:
+    if view.services and not message.get("departure_context_incomplete", False):
         render_train_details(view)
+    else:
+        # Empty boards and mixed tool answers need their full narrative. Keep
+        # structured warnings/check time visible without repeating a service list.
+        render_board_header(view)
+        st.markdown(message["content"])
+        render_board_notices(view)
+        render_board_footer(view)
 
 
 def _diagnostic_controls():
@@ -71,11 +82,18 @@ def _show_captures(panel):
 
 def _show_ai_assistant():
     conversation = st.session_state.setdefault("conversation_state", ConversationState())
+    guard = st.session_state.setdefault("submission_guard", SessionGuard())
     reset = st.button("New conversation", key="new_conversation", type="tertiary")
     if reset:
-        conversation.reset()
-        st.session_state.chat_messages = []
-        clear_captures(st.session_state)
+        def clear_conversation(active):
+            # Detach active work: it must not repopulate reset preferences.
+            if active:
+                st.session_state.conversation_state = ConversationState()
+            else:
+                conversation.reset()
+            st.session_state.chat_messages = []
+            clear_captures(st.session_state)
+        guard.reset(clear_conversation)
     capture, diagnostic_panel = _diagnostic_controls()
     messages = st.session_state.setdefault("chat_messages", [])
     empty = not messages
@@ -96,17 +114,44 @@ def _show_ai_assistant():
     if reset or prompt is None:
         _show_captures(diagnostic_panel)
         return
-    question = prompt.strip()
-    if not question:
-        st.info("Enter a question to ask Hopwise.")
+    limits = UsageLimits.from_env()
+    try:
+        question = limits.question(prompt)
+    except QuestionRejected as error:
+        with question_metrics() as metrics:
+            metrics.fail("invalid_input")
+        st.info(str(error))
         _show_captures(diagnostic_panel)
         return
 
+    submission, rejection = guard.begin(question, limits)
+    if rejection:
+        with question_metrics() as metrics:
+            metrics.fail(rejection)
+        st.info(SUBMISSION_MESSAGES[rejection])
+        _show_captures(diagnostic_panel)
+        return
+
+    try:
+        with question_metrics(request_id=submission.request_id):
+            _execute_question(question, conversation, messages, capture, guard, submission)
+    finally:
+        # Runs for ordinary failures and Streamlit's BaseException interrupts.
+        guard.finish(submission)
+    _show_captures(diagnostic_panel)
+    if empty:
+        st.rerun()
+
+
+def _execute_question(question, conversation, messages, capture, guard, submission):
+    working_conversation = copy(conversation)
     chat_turn = len(messages) // 2 + 1
     trace = AgentTrace() if capture else None
     presentation = PresentationCollector()
     failure_category = None
-    messages.append({"role": "user", "content": question})
+    if not guard.publish(submission, lambda: messages.append({"role": "user", "content": question})):
+        mark_failure("conversation_reset")
+        return
     with st.chat_message("user"):
         st.markdown(question)
     with st.chat_message("assistant"):
@@ -115,36 +160,71 @@ def _show_ai_assistant():
                 options = {"presentation": presentation}
                 if trace is not None:
                     options["trace"] = trace
-                answer = answer_question_from_env(question, conversation=conversation, **options)
-        except (AgentError, PTVRequestError, ValueError) as error:
+                answer = answer_question_from_env(question, conversation=working_conversation, **options)
+        except Exception as error:
             failure_category = ("ptv_api_error" if isinstance(error, PTVRequestError) else
-                                "invalid_configuration_or_data" if isinstance(error, ValueError) else "agent_error")
+                                "invalid_configuration_or_data" if isinstance(error, ValueError) else
+                                "agent_error" if isinstance(error, AgentError) else "unexpected_error")
+            reference = report_failure(failure_category, error, request_id=submission.request_id)
+            presentation.discard()
+            if trace is not None and failure_category == "unexpected_error":
+                trace.fail(failure_category)
             message = "Sorry, I couldn't retrieve train information right now. Please try again shortly."
-            messages.append({"role": "assistant", "content": message, "error": True})
-            st.error(message)
+            if failure_category == "unexpected_error":
+                message += f" Reference: {reference}"
+            mark_failure("unexpected_error" if failure_category == "unexpected_error" else
+                         "configuration_error" if isinstance(error, ValueError) else
+                         "ptv_timeout" if isinstance(error, PTVTimeoutError) else
+                         "ptv_api_error" if isinstance(error, PTVRequestError) else "llm_api_error")
+            message = {"role": "assistant", "content": message, "error": True}
         else:
             message = {"role": "assistant", "content": answer}
             if presentation.snapshot is not None:
                 message["departure_view"] = presentation.snapshot.model_dump(mode="json")
+                if presentation.has_additional_results:
+                    message["departure_context_incomplete"] = True
+        def publish_turn():
+            if not message.get("error"):
+                for name in ("station_name", "destination_name", "departure_limit", "departure_window", "continuation"):
+                    setattr(conversation, name, getattr(working_conversation, name))
             messages.append(message)
-            _render_message(message)
+        if not guard.publish(submission, publish_turn):
+            mark_failure("conversation_reset")
+            return
+        _render_message(message)
 
     if trace is not None:
-        retain_snapshot(st.session_state, capture_snapshot(trace, chat_turn=chat_turn,
-                                                          failure_category=failure_category))
-    _show_captures(diagnostic_panel)
-    if empty:
-        # The submission is a one-shot widget event. Redisplay the saved reply
-        # with bottom-pinned input, without queuing or repeating the agent call.
-        st.rerun()
+        guard.publish(submission, lambda: retain_snapshot(st.session_state,
+            capture_snapshot(trace, chat_turn=chat_turn, failure_category=failure_category)))
 
 
 def main():
-    st.set_page_config(page_title="Hopwise")
-    st.title("Hopwise")
+    favicon = ASSETS_DIR / "hopwise_icon_64.png"
+    logo = ASSETS_DIR / "hopwise_icon_128.png"
+    st.set_page_config(page_title="Hopwise", page_icon=str(favicon) if favicon.is_file() else None)
+    with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+        if logo.is_file():
+            st.image(str(logo), width=48, alt="Hopwise train and conversation icon")
+        st.title("Hopwise")
     st.subheader("Your Melbourne train assistant")
     st.write("Ask about upcoming trains, destinations and disruptions.")
-    _show_ai_assistant()
+    try:
+        validate_startup()
+    except Exception as error:
+        reference = report_failure("startup_configuration_error", error)
+        st.error(f"Hopwise is temporarily unavailable. Please try again later. Reference: {reference}")
+    else:
+        try:
+            _show_ai_assistant()
+        except Exception as error:
+            reference = report_failure("unexpected_error", error)
+            st.error(f"Something went wrong. Please try again later. Reference: {reference}")
+    st.caption(
+        "Source: Licensed from Public Transport Victoria under a "
+        "[Creative Commons Attribution 4.0 International Licence](https://creativecommons.org/licenses/by/4.0/). "
+        "Hopwise is an independent project, not endorsed by Transport Victoria. "
+        "Train information may change. Questions are processed using OpenAI."
+    )
 
 
 if __name__ == "__main__":

@@ -1,12 +1,15 @@
 """Associate departures with notices using PTV's explicit disruption IDs."""
 
 from datetime import timedelta
+from datetime import datetime, timezone
 
 import httpx
+from departure_continuation import CONTINUATION_BUFFER, ContinuationCursor
 from pydantic import ValidationError
 
 from models import Departure, DepartureBoard, DepartureWithDisruptions, Disruption
 from ptv import PTVConfig, PTVRequestError, get_departures_response, get_disruptions_for_route
+from departure_time import DepartureWindow
 
 
 def departure_delay(departure: Departure) -> timedelta | None:
@@ -94,16 +97,53 @@ def assess_disruption_relevance(notice: Disruption, boarding_stop_id: int,
 def get_departures_with_disruptions(stop_id: int, max_results: int = 5, *,
                                    config: PTVConfig | None = None,
                                    transport: httpx.BaseTransport | None = None,
-                                   record_selector=None) -> DepartureBoard:
+                                   record_selector=None, departure_window: DepartureWindow | None = None,
+                                   clock=None, continuation=None) -> DepartureBoard:
     """Build a train departure board without inferring delays or cancellations.
 
     Reuse expansion first, then fetch each necessary route at most once. A
     route match never creates a departure association; only disruption_ids do.
     API failures propagate rather than masquerading as empty disruption lists.
     """
+    timing_unknowns = 0
+    if continuation is not None:
+        if not isinstance(continuation, ContinuationCursor) or not continuation.matches(stop_id, None, departure_window):
+            raise ValueError("Continuation scope does not match the requested board")
+    if departure_window is not None or continuation is not None:
+        if departure_window is not None and not isinstance(departure_window, DepartureWindow):
+            raise ValueError("departure_window must be validated")
+        reference = clock() if clock else datetime.now(timezone.utc)
+        query_time = departure_window.request_time(reference) if departure_window else None
+        if record_selector is None:
+            def record_selector(records):
+                nonlocal timing_unknowns
+                if continuation is not None:
+                    from candidate_selection import select_destination_candidates
+                    selection = select_destination_candidates(
+                        [record for record in records if continuation.includes(record)],
+                        origin_stop_id=stop_id, limit=max_results, reference_time=reference,
+                        departure_window=departure_window)
+                    timing_unknowns = sum(reason != "candidate_window_limit" for _, reason in selection.omitted_unknowns)
+                    return selection.departures
+                selected = []
+                for record in records:
+                    try:
+                        departure = Departure.model_validate(record)
+                    except ValidationError:
+                        timing_unknowns += 1
+                        continue
+                    best = departure.estimated_departure_utc or departure.scheduled_departure_utc
+                    if best is None:
+                        timing_unknowns += 1
+                    elif (departure_window.contains(best, now=reference) if departure_window else best >= reference):
+                        selected.append((best, departure))
+                selected.sort(key=lambda pair: pair[0])
+                return [departure for _, departure in selected[:max_results]]
     config = config or PTVConfig.from_env()
     options = {"record_selector": record_selector} if record_selector is not None else {}
-    response = get_departures_response(stop_id, max_results=max_results,
+    if departure_window is not None:
+        options["date_utc"] = query_time
+    response = get_departures_response(stop_id, max_results=CONTINUATION_BUFFER if continuation is not None else max_results,
                                        config=config, transport=transport, **options)
     known = {notice.disruption_id: notice for notice in response.disruptions
              if notice.disruption_id is not None}
@@ -135,6 +175,7 @@ def get_departures_with_disruptions(stop_id: int, max_results: int = 5, *,
         ))
     return DepartureBoard(
         stop_id=stop_id, departures=entries,
+        time_filter_unknowns=timing_unknowns,
         source_departure_count=response.source_departure_count,
         contextual_notices=[notice for notice in response.disruptions if notice.disruption_id not in linked_ids],
         route_notices={route_id: [notice for notice in notices if notice.disruption_id not in linked_ids]

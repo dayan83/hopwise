@@ -1,0 +1,9 @@
+{
+  "version": "0.1.0",
+  "source": "https://transport.vic.gov.au/help-and-support/other-public-transport-help/city-loop-and-metro-tunnel-stations",
+  "reviewed_on": "2026-11-29",
+  "coverage": "Exact station names identifying five CBD stations in validated metropolitan stopping-pattern metadata. This is not a station-order, direction-ID or City Loop routing map.",
+  "city_stations": ["Flagstaff", "Melbourne Central", "Parliament", "Flinders Street", "Southern Cross"],
+  "out_of_scope_stations": ["Arden", "Parkville", "State Library", "Town Hall", "Anzac"],
+  "limitations": "Only already retrieved, identity-checked stopping records may establish direction. Advertised destination names alone are insufficient. Metro Tunnel patterns and ambiguous or missing station identities remain unknown. A short-working service without a city record may have unknown direction. No geographic station order or physical track path is inferred."
+}

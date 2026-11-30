@@ -105,6 +105,7 @@ class DepartureWithDisruptions(APIModel):
 
 class DepartureBoard(APIModel):
     stop_id: Identifier
+    time_filter_unknowns: Identifier = Field(default=0, exclude=True)
     departures: list[DepartureWithDisruptions] = Field(default_factory=list)
     # Unlinked records from expansion have stop/route context, not a trip association.
     contextual_notices: list[Disruption] = Field(default_factory=list)
@@ -195,6 +196,8 @@ class DestinationVerification(APIModel):
 
 class DestinationDepartureCandidate(DepartureWithDisruptions):
     verification: DestinationVerification
+    # Request-local presentation evidence only; never serialized to tools/traces.
+    stopping_pattern: StoppingPattern | None = Field(default=None, exclude=True, repr=False)
     best_departure_utc: OptionalTimestamp = None
     time_source: Literal["estimated", "scheduled", "unavailable"]
     upcoming_status: Literal["upcoming", "past", "unknown"]
@@ -270,6 +273,7 @@ class CandidateBufferDiagnostics(APIModel):
     conflicting_identities: Identifier = 0
     # These dispositions partition the raw records exactly once.
     past_excluded: Identifier = 0
+    time_window_excluded: Identifier = 0
     duplicate_excluded: Identifier = 0
     malformed_excluded: Identifier = 0
     unverifiable_excluded: Identifier = 0

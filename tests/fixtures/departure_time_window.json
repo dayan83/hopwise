@@ -1,0 +1,19 @@
+{
+  "case_id": "synthetic_evening_window",
+  "as_of_utc": "2026-11-29T07:05:00Z",
+  "notes": "Synthetic PTV inputs. Melbourne is UTC+11: check 18:05, requested boundary 20:00 = 09:00 UTC. Offsets below are seconds after check time, independently authored. Expected services after 20:00 are bench-3 at 20:01 estimated and bench-5 at 20:05 scheduled; bench-6 at 20:10 has incomplete pattern evidence. Other services are outside the window.",
+  "source_count": 8,
+  "time_overrides": {
+    "0": {"scheduled": 840},
+    "1": {"scheduled": 3840},
+    "2": {"scheduled": 6900},
+    "3": {"scheduled": 6780, "estimated": 6960},
+    "4": {"scheduled": 7080, "estimated": 6840},
+    "5": {"scheduled": 7200},
+    "6": {"scheduled": 7500},
+    "7": {"scheduled": 21600}
+  },
+  "pattern_outcomes": {"6": "incomplete"},
+  "run_labels": {"3": "Parliament", "5": "Flinders Street"},
+  "platforms": {"3": "1", "5": "2"}
+}

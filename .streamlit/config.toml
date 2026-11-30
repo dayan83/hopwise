@@ -1,0 +1,3 @@
+[client]
+# Streamlit 1.67: False still exposes stack traces; "none" hides all details.
+showErrorDetails = "none"

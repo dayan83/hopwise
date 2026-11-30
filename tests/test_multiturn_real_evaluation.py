@@ -32,6 +32,7 @@ An associated notice describes overnight works; it does not establish impact on 
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
+    monkeypatch.setenv("HOPWISE_ALLOWED_MODELS", "fake-model-alias,explicit-model,fake-model")
     def forbidden(*args, **kwargs):
         pytest.fail("This test must not construct real clients, load credentials or use live network transports")
 
@@ -141,14 +142,15 @@ def test_cli_rejects_implicit_or_incompatible_real_mode(argv):
     assert caught.value.code == 2
 
 
-@pytest.mark.parametrize("missing", ["OPENAI_API_KEY", "OPENAI_MODEL"])
+@pytest.mark.parametrize("missing", ["OPENAI_API_KEY", "--model"])
 def test_real_mode_checks_configuration_before_client_creation(missing, monkeypatch, tmp_path):
     monkeypatch.setattr(multiturn, "load_dotenv", lambda *args, **kwargs: None)
     monkeypatch.setenv("OPENAI_API_KEY", "fake-key")
     monkeypatch.setenv("OPENAI_MODEL", "fake-model")
-    monkeypatch.delenv(missing)
+    if missing == "OPENAI_API_KEY":
+        monkeypatch.delenv(missing)
     with pytest.raises(ValueError, match=missing):
-        multiturn.run_real_suite(enabled=True, results_dir=tmp_path)
+        multiturn.run_real_suite(enabled=True, model=None if missing == "--model" else "fake-model", results_dir=tmp_path)
     assert list(tmp_path.iterdir()) == []
 
 
@@ -207,14 +209,14 @@ def test_single_real_scenario_and_new_directories_preserve_previous_results(tmp_
     before = sentinel.read_bytes()
     for _ in range(2):
         install_fake(monkeypatch, replies(scenario_id="retain_station_context"))
-        assert multiturn.main(["--real-llm", "--scenario", "retain_station_context", "--results-dir", str(tmp_path)]) == 0
+        assert multiturn.main(["--real-llm", "--model", "fake-model-alias", "--scenario", "retain_station_context", "--results-dir", str(tmp_path)]) == 0
     assert sentinel.read_bytes() == before
     assert len(list(tmp_path.glob("*/summary.json"))) == 2
 
 
 def test_successful_tools_do_not_make_a_stale_final_answer_pass(tmp_path, monkeypatch):
     install_fake(monkeypatch, replies(stale_answer=True))
-    assert multiturn.main(["--real-llm", "--all", "--results-dir", str(tmp_path)]) == 1
+    assert multiturn.main(["--real-llm", "--model", "fake-model-alias", "--all", "--results-dir", str(tmp_path)]) == 1
     _, summary, results = saved(tmp_path)
     assert summary["turns_completed"] == 8 and summary["turns_with_errors"] == 0
     assert summary["scenarios_orchestration_passed"] == 5
@@ -227,7 +229,7 @@ def test_successful_tools_do_not_make_a_stale_final_answer_pass(tmp_path, monkey
 
 def test_fixture_miss_in_real_mode_is_controlled_and_cannot_reach_live_ptv(tmp_path, monkeypatch):
     install_fake(monkeypatch, replies(scenario_id="retain_station_context", wrong_limit=True))
-    summary = multiturn.run_real_suite(enabled=True, scenario_id="retain_station_context", results_dir=tmp_path)
+    summary = multiturn.run_real_suite(enabled=True, model="fake-model-alias", scenario_id="retain_station_context", results_dir=tmp_path)
     assert summary["fixture_misses"] == summary["turns_with_errors"] == 1
     _, _, results = saved(tmp_path)
     assert results[0]["turns"][1]["error"]["code"] == "fixture_miss"
@@ -235,7 +237,7 @@ def test_fixture_miss_in_real_mode_is_controlled_and_cannot_reach_live_ptv(tmp_p
 
 def test_real_model_failure_is_sanitized_and_other_scenarios_continue(tmp_path, monkeypatch):
     install_fake(monkeypatch, replies(failed_followup=True))
-    summary = multiturn.run_real_suite(enabled=True, results_dir=tmp_path)
+    summary = multiturn.run_real_suite(enabled=True, model="fake-model-alias", results_dir=tmp_path)
     root, _, results = saved(tmp_path)
     assert summary["turns_with_errors"] == 1
     assert summary["scenarios_passed"] == 4
@@ -247,7 +249,7 @@ def test_real_model_failure_is_sanitized_and_other_scenarios_continue(tmp_path, 
 
 def test_manual_scores_start_blank_and_offline_review_preserves_original_records(tmp_path, monkeypatch):
     install_fake(monkeypatch, replies())
-    multiturn.run_real_suite(enabled=True, results_dir=tmp_path)
+    multiturn.run_real_suite(enabled=True, model="fake-model-alias", results_dir=tmp_path)
     root, _, _ = saved(tmp_path)
     originals = {path: path.read_bytes() for path in root.rglob("*.json")}
     with (root / "reviews.csv").open(encoding="utf-8", newline="") as stream:

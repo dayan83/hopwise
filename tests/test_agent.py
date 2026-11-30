@@ -388,7 +388,8 @@ def test_empty_inputs_never_call_model(question, model):
     assert client.requests == []
 
 
-def test_installed_sdk_serializes_real_responses_protocol_without_network(search, caplog):
+def test_installed_sdk_serializes_real_responses_protocol_without_network(search, caplog, monkeypatch):
+    monkeypatch.setenv("HOPWISE_ALLOWED_MODELS", "test-model")
     requests = []
 
     def handler(request):

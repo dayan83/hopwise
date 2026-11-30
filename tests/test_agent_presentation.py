@@ -375,6 +375,7 @@ def test_from_env_forwards_only_the_optional_collector_and_keeps_the_return_stri
     monkeypatch.setattr(agent, "load_dotenv", lambda *a, **k: None)
     monkeypatch.setenv("OPENAI_API_KEY", "fake-openai-key")
     monkeypatch.setenv("OPENAI_MODEL", "scripted")
+    monkeypatch.setenv("HOPWISE_ALLOWED_MODELS", "scripted")
     client = Mock()
     client.__enter__ = Mock(return_value=client)
     client.__exit__ = Mock(return_value=False)
@@ -383,7 +384,9 @@ def test_from_env_forwards_only_the_optional_collector_and_keeps_the_return_stri
     monkeypatch.setattr(agent, "answer_question", answer)
     presentation = PresentationCollector()
     assert agent.answer_question_from_env("Question", presentation=presentation) == "Unchanged answer"
-    answer.assert_called_once_with("Question", client=client, model="scripted", presentation=presentation)
+    answer.assert_called_once_with("Question", client=answer.call_args.kwargs["client"], model="scripted", presentation=presentation)
+    assert isinstance(answer.call_args.kwargs["client"], agent.PaidClient)
+    assert answer.call_args.kwargs["client"]._client is client
 
 
 @pytest.mark.parametrize("missing", ["OPENAI_API_KEY", "OPENAI_MODEL"])
@@ -563,6 +566,7 @@ def test_collector_ignores_non_departure_successes():
 
 
 def test_from_env_client_cleanup_failure_discards_an_already_completed_projection(monkeypatch):
+    monkeypatch.setenv("HOPWISE_ALLOWED_MODELS", "scripted")
     fixture = FixtureTransport(answer_quality.build_fixture(CASES["one_confirmed"], DATA))
     presentation = PresentationCollector()
     client = Client([*SCRIPTS["calls"]["one_confirmed"], {"answer": "Completed answer."}], collector=presentation)

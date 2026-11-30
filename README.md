@@ -19,9 +19,9 @@ logic also works without an LLM.
 
 | Area | Evidence |
 | --- | --- |
-| Automated verification | **1,498 offline tests passed** in the latest local full-suite run, including compact Streamlit departure cards, per-turn snapshots, notice relevance and destination-search regressions |
+| Automated verification | **1,843 offline tests passed** in the latest local full-suite run, including departure-time windows, conversation continuity, compact passenger boards and existing release-safety safeguards |
 | Agent evaluation | **14 single-turn golden cases**, dataset **v0.3.0**, with a fully reviewed real-LLM baseline |
-| Conversation continuity | Origin/destination/count follow-ups tested offline and manually verified in Streamlit |
+| Conversation continuity | Origin/destination/count follow-ups; validated Melbourne departure-time windows now retain context and retime PTV searches, with offline coverage |
 | Multi-turn evaluation | Five scripted offline scenarios covering eight turns, including reset and session-isolation checks |
 | Destination evaluation | Suite v0.1.0: six scenarios and eleven turns; saved Terra answers pass offline rescore after checker corrections; original reports retained |
 | Destination search | Full-buffer chronological preselection; 20 candidates and 10 pattern requests by default; opt-in conditional extension to 15 with latency safeguards |
@@ -29,7 +29,8 @@ logic also works without an LLM.
 | Destination-aware agent tool | Origin/destination queries and follow-ups use fresh station searches and a bounded Python service |
 | Train-line disruptions | 19B live validation completed; query-time windows and conservative notice-focus hints preserve uncertainty |
 | Latest passenger presentation | 20A adds deterministic main/additional notice selection and ten scripted answer-quality cases; real-model wording review remains pending |
-| Structured departure display | Per-turn immutable snapshots power native Answer/Train details tabs; compact cards show service counts, readable timing details and their original check timestamp; Answer remains the default |
+| Structured departure display | Per-turn immutable snapshots render directly as cards without duplicate narratives; compact dated headers, uncertainty and important notices stay visible |
+| Train direction labels | Verified cityward/outbound descriptions reuse fetched stop evidence; ordinary or uncertain cases use familiar advertised service names, with attribution for central-city destinations; no extra requests or City Loop classification |
 
 This is a working local prototype. The single-turn benchmark does not establish
 multi-turn answer quality or production readiness.
@@ -39,7 +40,7 @@ multi-turn answer quality or production readiness.
 - Searches metropolitan Melbourne train stations and preserves ambiguous matches.
 - Shows upcoming departures, destinations, platforms and Melbourne local times.
 - Keeps scheduled times and real-time estimates distinct, including missing estimates.
-- Identifies destination-aware services with their PTV-listed run label while separately confirming the passenger's requested stop.
+- Uses shared evidence-based service descriptions while preserving PTV's original run destination and separately confirming the passenger's requested stop.
 - Uses deterministic minute-based passenger wording while retaining exact delay diagnostics.
 - Links disruption notices using PTV's explicit `disruption_ids`, keeping broader route context separate.
 - Explains notice relevance conservatively, distinguishing stated operating hours from confirmed impact on a train.
@@ -126,13 +127,21 @@ On macOS/Linux, use `cp .env.example .env`.
 | `PTV_API_KEY` | PTV request signing |
 | `PTV_BASE_URL` | `https://timetableapi.ptv.vic.gov.au` |
 | `OPENAI_API_KEY` | AI assistant and real-LLM evaluations only |
-| `OPENAI_MODEL` | A model available to your account that supports Responses function calling |
+| `OPENAI_MODEL` | Explicit Responses model; must be in the paid-model allowlist |
+| `HOPWISE_ALLOWED_MODELS` | Exact comma-separated paid-model identifiers; default `gpt-6.1-terra` |
+| `HOPWISE_EVAL_MAX_MODEL_REQUESTS` | Shared cap per real evaluation invocation; default `100` |
+| `HOPWISE_USAGE_LOG_PATH` | Sanitized local JSONL records; default `logs/usage.jsonl` (Git-ignored) |
+| `HOPWISE_MAX_QUESTION_CHARS` | Optional: `2000` by default; rejects longer questions without truncation |
+| `HOPWISE_MAX_OUTPUT_TOKENS` | Optional: `8192` per Responses request, including reasoning and generated tool-call arguments |
+| `HOPWISE_DUPLICATE_WINDOW_SECONDS` | Optional: `3`; same-question suppression after completion, scoped to one session |
 | `HOPWISE_DESTINATION_PATTERN_POLICY` | Optional: `fixed10` (default) or `conditional15`; chosen by the server, not the model |
 | `HOPWISE_DESTINATION_EXTENSION_SECONDS` | Optional: `5` by default, range `0.1`–`10`; elapsed-search window for starting extra pattern requests |
 
-The station/departure interface needs only PTV configuration. The AI assistant
-also needs OpenAI configuration. Existing environment variables take precedence
-over `.env`. Credentials stay in local configuration; `.env` is Git-ignored.
+The chat application needs all five PTV/OpenAI variables. Backend-only PTV
+scripts need only PTV configuration. Existing environment variables take
+precedence over `.env`. Credentials stay in local configuration; `.env` and local
+Streamlit secrets files are Git-ignored. `PTV_BASE_URL` requires an HTTPS origin
+without a path, query, fragment or embedded credentials.
 
 Conditional verification is disabled by default. Its elapsed window gates only
 requests beyond the first ten; it is not an end-to-end deadline. See the
@@ -146,6 +155,25 @@ or benchmarks.
 uv run streamlit run streamlit_app.py
 ```
 
+Run from the project root using the locked dependencies. Startup checks local
+configuration and the required `data/city_direction_reference.json` without
+making API requests. Configuration failures show a safe message; server logs
+provide a sanitized support reference. See the [release-safety checklist](docs/release_safety.md)
+for HTTP logging protection, exception-display settings, source attribution and
+files that must be included in a release. External access still requires access
+and spending controls; this increment does not deploy or configure them.
+
+For an invitation-only demo, follow the [private hosting and usage guide](docs/private_demo.md).
+The app rejects overlapping work in one conversation and rapid identical
+submissions, while preserving normal follow-ups. These are session conveniences,
+not global quotas. Each submitted question emits sanitized server-side metrics
+for duration, provider/tool request counts and reported tokens, without prompts
+or answers. Missing usage stays unknown; USD cost calculation is not enabled.
+Paid agent calls, including the terminal, also append sanitized records to
+Git-ignored `logs/usage.jsonl`; injected offline callers can opt into telemetry
+with `question_metrics()` from `operational_metrics`. No hosting, viewer permissions or provider spending
+settings are configured automatically.
+
 Type a question into the welcome screen's chat input. Two small text examples
 offer ideas without submitting requests. After the first answer, the input moves
 to the bottom of the page for follow-up questions.
@@ -153,14 +181,27 @@ Follow with **"What about just the next two?"** or **"And from Flinders Street
 instead?"** without repeating the original question. **New conversation** clears
 chat and conversation preferences without submitting another question.
 
-Departure answers also offer a **Train details** tab with compact structured cards.
-The **Answer** tab remains selected by default and shows the unchanged conversational
-answer. Time and platform share a row, with readable supporting details below.
-The header counts displayed services. Cards preserve scheduled/estimated
-distinctions, verified destination stops, search limitations and important selected
-notices. Each board is labelled
-with its original check timestamp: older messages are snapshots, not automatically
-refreshed departure data. Clarifications and errors keep their ordinary text display.
+Departure snapshots render directly as compact cards in one response area.
+Time and platform share a row; `Est.` marks an actual estimate, with the schedule
+retained below. Compact delay badges use Hopwise display thresholds and text/icons
+alongside colour. The compact header shows the displayed count and original check date/time:
+older messages remain snapshots, not automatically refreshed boards. Important
+notices, destination confirmation and uncertainty stay visible. The estimate and
+snapshot-freshness explanations sit below the cards. Original narrative answers
+remain stored unchanged without an automatic duplicate expander.
+Clarifications, errors, empty boards and mixed answers requiring other tool context
+retain conversational rendering. See the [passenger-view policy](docs/passenger_ui.md).
+The header and browser favicon use local owner-supplied assets from `assets/`.
+
+Station searches tolerate compact forms such as `boxhill` for a small reviewed
+set of canonical names. IDs still come from a fresh PTV search; ambiguous or
+unknown names are not guessed. No catalogue or retry request is added.
+Explicit times such as `after 8pm today` or `tomorrow morning at 9` now retime the
+departure request. Follow-ups retain the validated window; `now` or reset clears
+it. Ambiguous and unsupported times ask for clarification. See the
+[time rules and limitations](docs/departure_time_constraints.md).
+Arrival predictions are not implemented; the [read-only feasibility audit](docs/arrival_time_feasibility.md)
+explains why destination departure timestamps cannot be relabelled as arrivals.
 
 For a deliberate live diagnostic capture, open **Developer diagnostics** in the
 sidebar and enable **Capture agent diagnostics** before submitting a question.
@@ -241,13 +282,17 @@ instruction in a notice, and directly associated versus contextual notices.
 | `uv run --offline --frozen python -m benchmarks.destination --all` | None | Synthetic fixtures | Measure destination coverage, request counts and uncertainty under controlled virtual latency |
 | `uv run --offline --frozen python -m benchmarks.pattern_budgets` | None | Synthetic fixtures | Compare fixed and conditional request ceilings without changing production limits |
 | `uv run --offline --frozen python -m evals.answer_quality` | None | Synthetic fixtures | Check passenger facts, notice selection, uncertainty and scripted answer presentation |
-| `uv run --frozen python -m evals.multiturn --suite destination --all --real-llm` | Real, explicit opt-in | Fixed fixtures | Evaluate destination follow-ups; manual review required |
-| `uv run python -m evals.multiturn --real-llm --all` | Real, explicit opt-in | Fixed fixtures | Evaluate follow-ups and refreshed answer facts; manual review required |
-| `uv run python -m evals.run --all` | Real | Fixed fixtures | Observe model behaviour reproducibly |
+| `uv run --frozen python -m evals.multiturn --suite destination --all --real-llm --model gpt-6.1-terra` | Real, explicit opt-in | Fixed fixtures | Evaluate destination follow-ups; manual review required |
+| `uv run python -m evals.multiturn --real-llm --model gpt-6.1-terra --all` | Real, explicit opt-in | Fixed fixtures | Evaluate follow-ups and refreshed answer facts; manual review required |
+| `uv run python -m evals.run --all --real-llm --model gpt-6.1-terra` | Real, explicit opt-in | Fixed fixtures | Observe model behaviour reproducibly |
 | `uv run python -m evals.checks --run-dir evals/results/<run_id>` | None | Saved records | Score objective checks and aggregate manual labels |
 
-Real-LLM evaluations are explicitly invoked and never run in CI. Fixture misses
-fail closed, with no live PTV fallback. Results record model identifiers, prompt
+Real-LLM evaluations are explicitly invoked and never run in CI. Every real
+evaluation requires both `--real-llm` and an explicit
+`--model`; there is no environment-model fallback. See [API cost safety](docs/api_cost_safety.md)
+for allowlist configuration, request caps and local sanitized usage logs. These
+controls are not a global spending cap. Fixture misses fail closed, with no live
+PTV fallback. Results record model identifiers, prompt
 and tool-schema hashes, token usage and request coverage.
 
 ### Reviewed baseline and latest run

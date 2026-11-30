@@ -1,6 +1,9 @@
 """Small in-memory preferences for one conversation; never a timetable cache."""
 
 from dataclasses import dataclass
+from station_names import station_name_key
+from departure_time import DepartureWindow
+from departure_continuation import ContinuationCursor
 
 
 ORIGIN_CLARIFICATION = "Which Melbourne train station would you like departures from?"
@@ -37,10 +40,7 @@ current evidence. Answer only from this turn's tool results, including fresh err
 
 def resolve_station(query: str, stations: list[dict]) -> dict | None:
     """Select only a sole result or unique exact name, without session mutation."""
-    def normalized(name):
-        return name.strip().casefold().removesuffix(" station").strip()
-
-    matches = [station for station in stations if normalized(station["stop_name"]) == normalized(query)]
+    matches = [station for station in stations if station_name_key(station["stop_name"]) == station_name_key(query)]
     return stations[0] if len(stations) == 1 else matches[0] if len(matches) == 1 else None
 
 
@@ -51,17 +51,23 @@ class ConversationState:
     station_name: str | None = None
     departure_limit: int | None = None
     destination_name: str | None = None
+    departure_window: DepartureWindow | None = None
+    continuation: ContinuationCursor | None = None
 
     def reset(self):
         self.station_name = None
         self.departure_limit = None
         self.destination_name = None
+        self.departure_window = None
+        self.continuation = None
 
     def preferences(self) -> dict:
         preferences = {"station_name": self.station_name, "departure_limit": self.departure_limit}
         # Keep the historical single-station snapshot shape for existing callers/evaluations.
         if self.destination_name is not None:
             preferences["destination_name"] = self.destination_name
+        if self.departure_window is not None:
+            preferences["departure_window"] = self.departure_window.model_dump(mode="json")
         return preferences
 
     def resolve_search(self, query: str, stations: list[dict]) -> dict | None:

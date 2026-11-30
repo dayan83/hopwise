@@ -15,6 +15,9 @@ from dotenv import load_dotenv
 from pydantic import ValidationError
 
 from models import Departure, DeparturesResponse, Disruption, PatternRun, PatternStop, StoppingPattern, TrainRoute
+import safe_logging  # Install stable HTTP-log protection before any requests.
+from operational_metrics import ptv_request
+from station_names import canonical_search_term
 
 
 @dataclass(frozen=True)
@@ -22,6 +25,19 @@ class PTVConfig:
     dev_id: str = field(repr=False)
     api_key: str = field(repr=False)
     base_url: str
+
+    def __post_init__(self):
+        if any(not isinstance(value, str) or not value.strip() for value in (self.dev_id, self.api_key)):
+            raise ValueError("PTV developer ID and API key are required")
+        try:
+            url = httpx.URL(self.base_url)
+            valid = (url.scheme == "https" and url.host
+                     and url.path == "/" and not url.query
+                     and not url.fragment and not url.userinfo)
+        except (httpx.InvalidURL, TypeError):
+            valid = False
+        if not valid:
+            raise ValueError("PTV_BASE_URL must be an HTTPS origin URL")
 
     @classmethod
     def from_env(cls, env_path: str | Path | None = None) -> "PTVConfig":
@@ -31,17 +47,7 @@ class PTVConfig:
         missing = [name for name, value in zip(names, values) if not value]
         if missing:
             raise ValueError("Missing required environment variables: " + ", ".join(missing))
-        config = cls(*values)
-        try:
-            url = httpx.URL(config.base_url)
-            valid = (url.scheme in ("http", "https") and url.host
-                     and url.path == "/" and not url.query
-                     and not url.fragment and not url.userinfo)
-        except httpx.InvalidURL:
-            valid = False
-        if not valid:
-            raise ValueError("PTV_BASE_URL must be an HTTP(S) origin URL")
-        return config
+        return cls(*values)
 
 
 class PTVAuth(httpx.Auth):
@@ -106,6 +112,7 @@ def search_stations(name: str, config: PTVConfig | None = None, *,
     term = name.strip()
     if len(term) < 3 or term.isnumeric():
         raise ValueError("Station name must contain at least three characters and not be numeric")
+    term = canonical_search_term(term)
     payload = _get_json(
         "/v3/search/" + quote(term, safe=""), config,
         params={"route_types": "0", "include_outlets": "false",
@@ -131,14 +138,14 @@ def search_stations(name: str, config: PTVConfig | None = None, *,
 
 def get_departures(stop_id: int, route_type: int = 0, max_results: int = 5, *,
                    config: PTVConfig | None = None,
-                   transport: httpx.BaseTransport | None = None) -> list[dict]:
+                   transport: httpx.BaseTransport | None = None, date_utc: datetime | None = None) -> list[dict]:
     """Return departures in PTV response order, retaining UTC times unchanged.
 
     Missing fields are None, including estimates that PTV does not provide.
     Empty departures return []; malformed response structures raise PTVRequestError.
     """
     payload = _get_departures_payload(stop_id, route_type, max_results, config=config,
-                                      transport=transport)
+                                      transport=transport, date_utc=date_utc)
     fields = ("route_id", "direction_id", "scheduled_departure_utc",
               "estimated_departure_utc", "platform_number")
     return [{field: departure.get(field) for field in fields}
@@ -148,7 +155,7 @@ def get_departures(stop_id: int, route_type: int = 0, max_results: int = 5, *,
 def get_departures_response(stop_id: int, route_type: int = 0, max_results: int = 5, *,
                             config: PTVConfig | None = None,
                             transport: httpx.BaseTransport | None = None,
-                            record_selector=None) -> DeparturesResponse:
+                            record_selector=None, date_utc: datetime | None = None) -> DeparturesResponse:
     """Preserve departures, service names and expanded notices from one request.
 
     An optional destination-only selector receives the full raw departure list
@@ -157,7 +164,7 @@ def get_departures_response(stop_id: int, route_type: int = 0, max_results: int 
     """
     payload = _get_departures_payload(stop_id, route_type, max_results, config=config,
                                       transport=transport, expand_departure_details=True,
-                                      validate_prefix=record_selector is None)
+                                      validate_prefix=record_selector is None, date_utc=date_utc)
     routes = _expanded_lookup(payload.get("routes"), "route_id")
     runs = _expanded_lookup(payload.get("runs"), "run_ref")
     expanded = payload.get("disruptions")
@@ -297,13 +304,17 @@ def _get_departures_payload(stop_id: int, route_type: int, max_results: int, *,
                             config: PTVConfig | None = None,
                             transport: httpx.BaseTransport | None = None,
                             expand_departure_details: bool = False,
-                            validate_prefix: bool = True) -> dict:
+                            validate_prefix: bool = True, date_utc: datetime | None = None) -> dict:
     for name, value, minimum in (("stop_id", stop_id, 1),
                                  ("route_type", route_type, 0),
                                  ("max_results", max_results, 1)):
         if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
             raise ValueError(f"{name} must be an integer >= {minimum}")
     params: dict[str, str | list[str]] = {"max_results": str(max_results)}
+    if date_utc is not None:
+        if not isinstance(date_utc, datetime) or date_utc.utcoffset() is None:
+            raise ValueError("date_utc must be a timezone-aware datetime")
+        params["date_utc"] = date_utc.astimezone(timezone.utc).isoformat()
     if expand_departure_details:
         # PTV's repeatable expansion parameter: Disruption, Route, Run.
         params["expand"] = ["5", "2", "3"]
@@ -420,38 +431,31 @@ def _get_json(path: str, config: PTVConfig | None = None, *,
               params: dict[str, str | list[str]] | None = None,
               transport: httpx.BaseTransport | None = None, timeout_seconds: float = 10.0) -> dict:
     config = config or PTVConfig.from_env()
-    # httpx logs full URLs at INFO; httpcore debug logs may include request data.
-    loggers = [logging.getLogger(name) for name in ("httpx", "httpcore")]
-    previous = [logger.disabled for logger in loggers]
-    for logger in loggers:
-        logger.disabled = True
-    # Child httpcore loggers also propagate directly to root handlers.
-    core_loggers = [logger for name, logger in logging.Logger.manager.loggerDict.items()
-                    if name.startswith("httpcore.") and isinstance(logger, logging.Logger)]
-    core_previous = [logger.disabled for logger in core_loggers]
-    for logger in core_loggers:
-        logger.disabled = True
     error_type = PTVRequestError
+    category, status = "invalid_json", None
     try:
         with httpx.Client(base_url=config.base_url,
                           auth=PTVAuth(config.dev_id, config.api_key),
                           timeout=timeout_seconds, transport=transport) as client:
-            response = client.get(path, params=params)
-            response.raise_for_status()
-            return response.json()
+            with ptv_request():
+                response = client.get(path, params=params)
+                response.raise_for_status()
+                return response.json()
     except httpx.HTTPStatusError as exc:
-        message = f"PTV request failed (HTTP {exc.response.status_code})"
+        status = exc.response.status_code
+        category = "http_status"
+        message = f"PTV request failed (HTTP {status})"
     except httpx.TimeoutException:
+        category = "timeout"
         message = "PTV request failed due to a network error"
         error_type = PTVTimeoutError
     except httpx.HTTPError:
+        category = "network_error"
         message = "PTV request failed due to a network error"
     except ValueError:
         message = "PTV returned invalid JSON"
-    finally:
-        for logger, disabled in zip(loggers, previous):
-            logger.disabled = disabled
-        for logger, disabled in zip(core_loggers, core_previous):
-            logger.disabled = disabled
+    logging.getLogger("hopwise.ptv").warning(
+        "PTV request failed category=%s http_status=%s", category, status,
+    )
     # Raise outside the handler so even traceback context contains no signed URL.
     raise error_type(message)

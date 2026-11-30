@@ -1,8 +1,107 @@
 """Passenger wording; precise transport values and calculations stay elsewhere."""
 
 from datetime import datetime
+from functools import lru_cache
+import json
 from math import floor
+from pathlib import Path
 from zoneinfo import ZoneInfo
+
+from models import Departure, StoppingPattern
+from stopping_pattern_service import verify_destination
+
+
+@lru_cache(maxsize=1)
+def _city_direction_reference():
+    return json.loads(Path(__file__).with_name("data").joinpath("city_direction_reference.json").read_text(encoding="utf-8"))
+
+
+def service_description(departure: Departure, *, pattern: StoppingPattern | None = None) -> dict:
+    """Describe direction from existing stop evidence, never a destination label alone.
+
+    The reference identifies CBD station names, not geographic station ordering.
+    All sequence/identity/completeness decisions reuse the existing pure verifier.
+    Nothing here retrieves data, changes a verification result or observes a headsign.
+    """
+    advertised = (departure.destination_name or "").strip()
+    route = (departure.route_name or "").strip()
+    line = (route if route.casefold().endswith(" line") else f"{route} line") if route else None
+    reference = _city_direction_reference()
+    # These are advertised names, not direction or physical-terminus evidence.
+    fallback = (f"{advertised} (PTV destination)" if advertised.casefold() in
+                {name.casefold() for name in reference["city_stations"]} else
+                f"{advertised} service") if advertised else None
+    result = {"service_label": fallback,
+              "line_label": line, "travel_direction": "unknown", "direction_label": None,
+              "direction_evidence": "no_stopping_pattern", "direction_reference_version": reference["version"],
+              "reported_final_stop_name": None}
+    if pattern is None:
+        return result
+    result["direction_evidence"] = "insufficient_pattern_evidence"
+    if not departure.stop_id or not pattern.stops or pattern.route_type != 0:
+        return result
+    stops = pattern.stops
+    boarding = stops.get(departure.stop_id)
+    if boarding is None or boarding.stop_id != departure.stop_id or boarding.route_type != 0 or not boarding.stop_name:
+        return result
+    # Expanded names identify stations; they never establish a served stop.
+    named = {}
+    for key, stop in stops.items():
+        if stop.stop_id != key or stop.route_type != 0 or not stop.stop_name or not stop.stop_name.strip():
+            return result
+        name = stop.stop_name.strip().casefold()
+        if name in named:
+            result["direction_evidence"] = "ambiguous_station_names"
+            return result
+        named[name] = key
+    if any(name.casefold() in named for name in reference["out_of_scope_stations"]):
+        result["direction_evidence"] = "metro_tunnel_out_of_scope"
+        return result
+    city_names = {name.casefold() for name in reference["city_stations"]}
+    if boarding.stop_name.strip().casefold() in city_names:
+        result["direction_evidence"] = "boarding_in_city"
+        return result
+
+    def verify(stop_id):
+        return verify_destination(pattern, departure.stop_id, stop_id, departure=departure)
+
+    # This negative self-stop check requires the verifier's complete endpoint and
+    # accounted-stop evidence. A positive requested-stop match alone does not.
+    completeness = verify(departure.stop_id)
+    complete = completeness.status == "not_served" and completeness.reason == "destination_not_after_boarding"
+    endpoint = stops.get(pattern.run.final_stop_id) if complete and pattern.run is not None else None
+    if endpoint is not None and verify(endpoint.stop_id).status == "served":
+        result["reported_final_stop_name"] = endpoint.stop_name
+
+    city_ids = {named[name] for name in city_names & named.keys()}
+    before, after = [], []
+    for city_id in city_ids:
+        evidence = verify(city_id)
+        if evidence.status == "served":
+            after.append(evidence)
+        elif (evidence.status == "not_served" and evidence.reason == "destination_not_after_boarding"
+              and evidence.destination_sequence < evidence.boarding_sequence):
+            before.append(evidence)
+    observed_before = after and any(row.stop_id in city_ids
+        and row.departure_sequence < after[0].boarding_sequence for row in pattern.departures)
+    if observed_before or before and after:
+        result["direction_evidence"] = "city_stops_on_both_sides"
+        return result
+    if after:
+        result.update(travel_direction="cityward", direction_label="Towards city",
+                      direction_evidence="verified_onward_city_stop")
+    elif (before and advertised.casefold() in named and advertised.casefold() not in city_names
+          and verify(named[advertised.casefold()]).status == "served"):
+        result.update(travel_direction="outbound", direction_label=f"Towards {advertised}",
+                      direction_evidence="verified_preceding_city_and_onward_advertised_stop")
+    elif result["reported_final_stop_name"] and advertised.casefold() == result["reported_final_stop_name"].strip().casefold():
+        # This identifies PTV's fully accounted run endpoint, not the physical
+        # train's eventual terminus or an independently known branch endpoint.
+        result["service_label"] = f"To {result['reported_final_stop_name']}"
+        result["direction_evidence"] = "verified_reported_run_endpoint"
+    if result["direction_label"]:
+        result["service_label"] = f"{line} · {result['direction_label']}" if line else result["direction_label"]
+    return result
 
 
 def passenger_time(value: datetime | None, *, reference_time: datetime) -> str | None:
@@ -86,6 +185,11 @@ def passenger_search_description(*, unknown_count: int, limit_reached: bool,
     return " ".join(parts) or None
 
 
+def rounded_delay_minutes(delay_seconds: float) -> int:
+    """Shared display rounding only; raw signed delay calculations are unchanged."""
+    return floor(abs(delay_seconds) / 60 + 0.5)
+
+
 def passenger_delay_description(delay_seconds: float | None) -> str:
     """Round magnitudes >= 60 seconds to the nearest minute, with halves up.
 
@@ -100,7 +204,7 @@ def passenger_delay_description(delay_seconds: float | None) -> str:
     if magnitude < 60:
         return ("Slightly early (estimated)." if delay_seconds < 0
                 else "Estimate is close to the schedule; timing may change.")
-    minutes = floor(magnitude / 60 + 0.5)
+    minutes = rounded_delay_minutes(delay_seconds)
     unit = "minute" if minutes == 1 else "minutes"
     status = "early" if delay_seconds < 0 else "late"
     return f"About {minutes} {unit} {status} (estimated)."

@@ -6,23 +6,39 @@ import streamlit as st
 
 from agent_presentation import DepartureSnapshot
 from departure_presentation import passenger_time
+from card_presentation import DELAY_BAND_HELP, delay_indicator
 
 
-def render_train_details(view: DepartureSnapshot):
-    """Display exactly this turn's validated board, in its original order."""
+def render_board_header(view: DepartureSnapshot):
     destination = view.destination if view.board_type == "destination_matches" else None
     st.subheader(f"{view.origin.stop_name} → {destination.stop_name}" if destination else
                  f"Departures from {view.origin.stop_name}")
     checked = view.retrieved_at_utc.astimezone(ZoneInfo("Australia/Melbourne"))
     count = len(view.services)
-    noun = ("confirmed service" if destination else "departure") + ("" if count == 1 else "s")
-    st.markdown(f"**{count} {noun} shown**  \n"
-                f"Snapshot checked {checked:%a %d %b %Y}, "
-                f"{passenger_time(checked, reference_time=checked)} "
-                f"(Australia/Melbourne, {checked.tzname()}). Not automatically refreshed.")
+    noun = ("confirmed train" if destination else "departure") + ("" if count == 1 else "s")
+    summary = f"{count} {noun}" + ("" if destination else " shown")
+    # Always include the original date/year, even on a later Streamlit rerun.
+    st.markdown(f"**{summary}** · Checked {checked:%d %b %Y}, "
+                f"{passenger_time(checked, reference_time=checked)}")
+    if view.departure_window is not None:
+        st.write(view.departure_window.description)
 
     if view.passenger_search_description:
-        st.info(view.passenger_search_description)
+        # This is already-qualified backend wording. Never parse it to drop or
+        # combine earlier, tied, later or source-coverage uncertainty.
+        st.warning(view.passenger_search_description, icon=":material/warning:")
+
+
+def render_board_footer(view: DepartureSnapshot):
+    estimate_help = ("Est. = real-time estimate; times may change. " if any(
+        service.estimated_departure_utc is not None for service in view.services) else "")
+    st.caption(estimate_help + "Snapshot · Not automatically refreshed.")
+
+
+def render_train_details(view: DepartureSnapshot):
+    """Display exactly this turn's validated board, in its original order."""
+    render_board_header(view)
+    destination = view.destination if view.board_type == "destination_matches" else None
     if not view.services and not view.passenger_search_description:
         st.info("No confirmed matching services were returned for this lookup." if destination else
                 "No departures were returned for this lookup.")
@@ -33,7 +49,7 @@ def render_train_details(view: DepartureSnapshot):
         with st.container(border=True, gap="xsmall"):
             time_column, platform_column = st.columns([3, 1], gap="small", vertical_alignment="center", wrap=True)
             with time_column:
-                st.subheader(f"{estimate} (estimated)" if estimate else
+                st.subheader(f"{estimate} · Est." if estimate else
                              f"Scheduled {schedule}" if schedule else "Departure time unavailable")
             with platform_column:
                 st.write(f"Platform {service.platform_number}" if service.platform_number else "Platform unavailable.")
@@ -41,12 +57,20 @@ def render_train_details(view: DepartureSnapshot):
             secondary = []
             if not estimate:
                 secondary.append("Real-time estimate unavailable.")
-            secondary.append(service.passenger_delay_description)
+            indicator = delay_indicator(service.delay_seconds, service.delay_status) if estimate and schedule else None
+            if indicator is not None:
+                st.badge(indicator.label, color=indicator.color, icon=indicator.icon, help=DELAY_BAND_HELP)
             if estimate:
                 secondary.append(f"Scheduled {schedule}" if schedule else "Scheduled time unavailable.")
             if destination and service.confirmed_destination_stop_id == destination.stop_id:
                 secondary.append(f"Confirmed to stop at {destination.stop_name}.")
             st.markdown("  \n".join(secondary))
+
+    render_board_footer(view)
+    render_board_notices(view)
+
+
+def render_board_notices(view: DepartureSnapshot):
 
     # The snapshot contains only the existing main notice selection. Do not
     # reconstruct notices from IDs or interpret an empty selection as all-clear.

@@ -208,7 +208,8 @@ def test_opted_in_real_mode_uses_fake_sdk_but_actual_agent_and_only_fixed_ptv(tm
     monkeypatch.setattr(multiturn, "OpenAI", lambda **kwargs: creations.append(kwargs) or client)
     monkeypatch.setenv("OPENAI_API_KEY", client.api_key)
     monkeypatch.setenv("OPENAI_MODEL", "fake-model-alias")
-    assert multiturn.main(["--suite", "destination", "--all", "--real-llm", "--results-dir", str(tmp_path)]) == 0
+    monkeypatch.setenv("HOPWISE_ALLOWED_MODELS", "fake-model-alias")
+    assert multiturn.main(["--suite", "destination", "--all", "--real-llm", "--model", "fake-model-alias", "--results-dir", str(tmp_path)]) == 0
     root, summary, results = saved(tmp_path)
     assert client.closed and len(creations) == len(loads) == 1
     assert summary["mode"] == "real-llm" and summary["scenarios_passed"] == 6

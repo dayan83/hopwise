@@ -297,7 +297,7 @@ def test_missing_estimate_on_follow_up_is_not_filled_from_the_previous_board():
 def test_reset_clears_all_preferences_and_new_question_needs_station_again():
     state = ConversationState("Richmond", 2, "Blackburn")
     state.reset()
-    assert vars(state) == {"station_name": None, "departure_limit": None, "destination_name": None}
+    assert vars(state) == {"station_name": None, "departure_limit": None, "destination_name": None, "departure_window": None, "continuation": None}
     answer, client, _, transport = run_turn(state, "Just the next two", [ORIGIN_CLARIFICATION])
     assert answer == ORIGIN_CLARIFICATION and preferences(client) == {"station_name": None, "departure_limit": None}
     assert not any(transport.match_counts)

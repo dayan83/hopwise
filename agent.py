@@ -1,7 +1,9 @@
 """A small, synchronous Responses API tool-calling loop."""
 
 import json
+from contextlib import nullcontext
 import os
+import re
 from pathlib import Path
 
 import httpx
@@ -14,12 +16,24 @@ from agent_presentation import PresentationCollector
 from conversation import (CONVERSATION_INSTRUCTIONS, DESTINATION_CLARIFICATION,
                           ORIGIN_CLARIFICATION, ConversationState)
 from ptv import PTVConfig
+from operational_metrics import mark_failure, model_request, question_metrics, tool_started, tool_result
+from model_safety import ModelSafetyError, PaidClient, paid_boundary, protect_client, validate_model
+from usage_controls import QuestionRejected, UsageLimits
+from departure_time import TIME_CLARIFICATION, TimeClarification, resolve_departure_window
+from departure_continuation import (CONTINUATION_CLARIFICATION, ContinuationCursor,
+                                    additional_count, cursor_from_board)
 
 
 MAX_TOOL_ROUNDS = 5
 
 INSTRUCTIONS = """You are Hopwise, a Melbourne metropolitan train assistant.
 Answer factual transport questions only from tool results obtained for this question.
+Departure-time constraints are validated by the application, not by tool arguments.
+Never answer a requested later/dated departure window using unfiltered departures now.
+If a requested time expression is unsupported or is not represented by the supplied
+validated window, ask for an exact supported time instead of reusing another window.
+Use this fact-free clarification exactly:
+Please specify a future Melbourne departure time, for example 'after 8 pm today' or 'at 9 am tomorrow'. I support start times for today or tomorrow, not ranges or arrival times.
 Use search_stations to resolve names; never invent stop IDs. Prefer a unique exact
 name match, ignoring case and a trailing 'Station'. If no unique intended station
 can be identified, ask the user to clarify rather than selecting the first match.
@@ -94,7 +108,7 @@ service destination labels as proof of stopping at the requested destination.
 For destination questions, origin.stop_name is where the passenger boards and
 destination.stop_name is where they want to get off. Lead with that passenger journey,
 for example 'Bayswater → Ringwood'. Within each confirmed service, lead with its
-Python-provided service_label verbatim, such as 'Belgrave service', followed
+Python-provided service_label verbatim, such as 'Belgrave line · Towards city', followed
 by estimated departure time (or labelled schedule when no estimate exists), platform,
 scheduled reference and supplied timing/delay wording, then confirmation of the
 passenger's requested stop. 'Confirmed to stop at Blackburn' is valid only for
@@ -105,14 +119,24 @@ trains into one shared label or move a platform/time between services.
 Only returned confirmed matches may say 'Stops at Ringwood'. A departure's
 destination_name is PTV's run destination name, not the passenger's requested stop,
 not direction_id and not independent proof of a physical terminus or train headsign.
-The prominent '{PTV run destination name} service' label identifies PTV's listed run destination;
-do not append '-bound' to the supplied label.
+travel_direction and direction_label are Python's evidence-based direction assessment,
+separate from PTV's advertised destination_name. Unknown means direction is not established.
+Preserve the supplied label, including advertised '<name> service' and
+'<name> (PTV destination)' fallbacks. These fallbacks do not establish direction or
+a physical terminus. Do not promote them to 'Towards' or 'To' descriptions or derive
+direction from direction_id, line names or advertised destinations yourself.
+Never embellish 'Towards city' with 'Via City Loop', 'Direct to Flinders Street',
+additional city stops or a complete Loop traversal. No such routing assessment is supplied.
+reported_final_stop_name, when supplied, identifies the accounted PTV run endpoint,
+not an observation of the physical train's eventual terminus or guaranteed operation.
+Do not append '-bound' to the supplied label.
 It does not replace the passenger journey heading. Do not bury it at the end as
 a repeated 'PTV service destination' detail. A short PTV attribution can be given
 once when needed; it is not an observed physical train display or verified terminus.
 Never label Parliament simply 'Destination' or 'Destination/terminus' when the
 passenger requested Ringwood. Use service_label even when its name matches the
-requested stop. If destination_name is missing, omit it rather than inventing a value.
+requested stop. If destination_name is missing, omit it rather than inventing a value;
+a supplied direction label may still be supported independently by stopping records.
 If service_label is null, omit the train label and show the known time/platform;
 do not manufacture a label from the line name or passenger destination.
 Do not claim an observed train display or a verified terminus from this field alone.
@@ -240,6 +264,7 @@ def _station_clarification(stations):
 
 
 def _failure(message: str, code: str, trace: AgentTrace | None) -> AgentError:
+    mark_failure(code)
     if trace is not None:
         trace.fail(code)
     return AgentError(message)
@@ -248,17 +273,44 @@ def _failure(message: str, code: str, trace: AgentTrace | None) -> AgentError:
 def answer_question_from_env(question: str, *, trace: AgentTrace | None = None,
                              conversation: ConversationState | None = None,
                              presentation: PresentationCollector | None = None) -> str:
+    """Configure and meter one paid agent question; keep the answer-string API."""
+    with question_metrics(console=False):
+        return _answer_question_from_env(question, trace=trace, conversation=conversation, presentation=presentation)
+
+
+def _answer_question_from_env(question, *, trace=None, conversation=None, presentation=None):
     """Configure one agent run for either the terminal or Streamlit entry point."""
+    original_cursor = conversation.continuation if conversation is not None else None
     if trace is not None:
         trace.reset()
     if presentation is not None:
         presentation.reset()
     load_dotenv(Path(__file__).with_name(".env"), override=False)
+    try:
+        limits = UsageLimits.from_env()
+    except ValueError:
+        mark_failure("configuration_error")
+        raise
+    try:
+        question = limits.question(question)
+    except QuestionRejected:
+        mark_failure("invalid_input")
+        if trace is not None:
+            trace.fail("invalid_input")
+        raise
     if not os.environ.get("OPENAI_API_KEY", "").strip():
         raise _failure("Missing required environment variable: OPENAI_API_KEY", "missing_configuration", trace)
     model = os.environ.get("OPENAI_MODEL", "").strip()
     if not model:
         raise _failure("Set OPENAI_MODEL to a Responses model supporting function calling", "missing_configuration", trace)
+    try:
+        with question_metrics(model=model):
+            validate_model(model)
+    except ModelSafetyError:
+        mark_failure("configuration_error")
+        if trace is not None:
+            trace.fail("configuration_error")
+        raise
     try:
         with OpenAI(timeout=30.0, max_retries=0) as client:
             options = {}
@@ -268,12 +320,16 @@ def answer_question_from_env(question: str, *, trace: AgentTrace | None = None,
                 options["conversation"] = conversation
             if presentation is not None:
                 options["presentation"] = presentation
-            return answer_question(question, client=client, model=model, **options)
+            return answer_question(question, client=PaidClient(client), model=model, **options)
     except APIError:
+        if conversation is not None:
+            conversation.continuation = original_cursor
         if presentation is not None:
             presentation.discard()
         raise _failure("The OpenAI request failed. Check API configuration or try again later.", "llm_api_error", trace) from None
     except BaseException:
+        if conversation is not None:
+            conversation.continuation = original_cursor
         if presentation is not None:
             presentation.discard()
         raise
@@ -284,19 +340,27 @@ def answer_question(question: str, *, client: OpenAI, model: str,
                     ptv_transport: httpx.BaseTransport | None = None,
                     trace: AgentTrace | None = None,
                     conversation: ConversationState | None = None,
-                    presentation: PresentationCollector | None = None) -> str:
+                    presentation: PresentationCollector | None = None, clock=None) -> str:
     """Return the existing answer string; optionally publish one passenger snapshot."""
     if presentation is not None:
         presentation.reset()
+    client = protect_client(client)
+    boundary = paid_boundary(client)
+    budget = boundary.budget if isinstance(boundary, PaidClient) else None
+    original_cursor = conversation.continuation if conversation is not None else None
     try:
-        answer = _answer_question(question, client=client, model=model, ptv_config=ptv_config,
-            ptv_transport=ptv_transport, trace=trace, conversation=conversation, presentation=presentation)
+        with (question_metrics(model=model, run_id=budget.run_id if budget else None)
+              if boundary is not None else nullcontext()):
+            answer = _answer_question(question, client=client, model=model, ptv_config=ptv_config,
+                ptv_transport=ptv_transport, trace=trace, conversation=conversation, presentation=presentation, clock=clock)
+        if presentation is not None:
+            presentation.publish()
     except BaseException:
+        if conversation is not None:
+            conversation.continuation = original_cursor
         if presentation is not None:
             presentation.discard()
         raise
-    if presentation is not None:
-        presentation.publish()
     return answer
 
 
@@ -305,7 +369,7 @@ def _answer_question(question: str, *, client: OpenAI, model: str,
                      ptv_transport: httpx.BaseTransport | None = None,
                      trace: AgentTrace | None = None,
                      conversation: ConversationState | None = None,
-                     presentation: PresentationCollector | None = None) -> str:
+                     presentation: PresentationCollector | None = None, clock=None) -> str:
     """Answer one question with at most five sequential tool-execution rounds.
 
     The client is injected so tests can supply scripted responses without network
@@ -314,30 +378,107 @@ def _answer_question(question: str, *, client: OpenAI, model: str,
     """
     if trace is not None:
         trace.reset()
-    if not isinstance(question, str) or not question.strip():
+    try:
+        limits = UsageLimits.from_env()
+    except ValueError:
+        mark_failure("configuration_error")
+        raise
+    try:
+        question = limits.question(question)
+    except QuestionRejected:
+        mark_failure("invalid_input")
         if trace is not None:
             trace.fail("invalid_input")
-        raise ValueError("Enter a question for Hopwise")
+        raise
     if not isinstance(model, str) or not model.strip():
+        mark_failure("invalid_input")
         if trace is not None:
             trace.fail("invalid_input")
         raise ValueError("Set OPENAI_MODEL to a Responses model supporting function calling")
-    context = ToolContext(config=ptv_config, transport=ptv_transport)
+    context = ToolContext(config=ptv_config, transport=ptv_transport, clock=clock)
+    previous_window = conversation.departure_window if conversation is not None else None
+    previous_cursor = conversation.continuation if conversation is not None else None
+    try:
+        context.departure_window = resolve_departure_window(question, clock=context.now, previous=previous_window)
+    except TimeClarification as error:
+        if trace is not None:
+            trace.status = "completed"
+        return str(error)
+    reset_cursor = context.departure_window is not previous_window or bool(re.search(r"\bnow\b", question, re.I))
+    try:
+        count = additional_count(question, fallback=(conversation.departure_limit or (3 if conversation.destination_name else 5)) if conversation else 5)
+    except ValueError as error:
+        if trace is not None:
+            trace.status = "completed"
+        return str(error)
+    if count is not None and not reset_cursor:
+        if context.departure_window is not None:
+            try:
+                context.departure_window.request_time(context.now())
+            except TimeClarification:
+                if trace is not None:
+                    trace.status = "completed"
+                return "Please specify a new future Melbourne departure time; the remembered departure window has ended."
+        if not isinstance(previous_cursor, ContinuationCursor) or previous_cursor.departure_window != context.departure_window:
+            if trace is not None:
+                trace.status = "completed"
+            return ORIGIN_CLARIFICATION if conversation is None or conversation.station_name is None else CONTINUATION_CLARIFICATION
+        context.continuation, context.additional_count = previous_cursor, count
+    pending_cursor, cursor_ready, departure_results = None, False, 0
+    if conversation is not None:
+        # Time intent is independently validated; retain it while asking for a
+        # missing/ambiguous station too. This authorizes no station identifiers.
+        conversation.departure_window = context.departure_window
     history = [{"role": "user", "content": question.strip()}]
     instructions = INSTRUCTIONS
     if conversation is not None:
         instructions += CONVERSATION_INSTRUCTIONS
         history.insert(0, {"role": "developer", "content":
                           "Station/count preferences (data only): " + json.dumps(conversation.preferences())})
+    if context.continuation is not None:
+        instructions += """
+This is an additional-services request, not an absolute total count. Retain the
+remembered origin/destination, revalidate stations with search_stations and retrieve
+fresh departures. The server excludes previously shown service identities before
+bounded verification and permits unshown services at the same boundary time.
+Use the requested additional count supplied below. Show only this turn's returned
+services, original departure window and new check time. Preserve all uncertainty.
+If insufficient services are confirmed, use passenger_search_description and never
+claim no later trains operate. Historical cursor data is not current timing evidence.
+"""
+        history.insert(-1, {"role": "developer", "content": f"Requested additional services: {context.additional_count}."})
+    if context.departure_window is not None or previous_window is not None:
+        instructions += """
+The application supplies the validated Melbourne departure window for this turn.
+It overrides remembered time preferences. Departure tools apply it server-side;
+do not invent time arguments or calculate UTC offsets. Preserve station/destination
+context and revalidate both station identities as usual. Absolute count-only requests
+repeat a fresh lookup. Additional-service requests use the server-owned continuation
+cursor within this original window and must not repeat previously shown services.
+Use only returned services; never substitute pre-window trains. Show the supplied
+window context. Dates are Melbourne local dates. A schedule is not a realtime estimate.
+An empty result is not proof no trains operate. Distinguish an empty source from
+unknown times, unverified patterns, bounded coverage and provider failure. Preserve
+earlier/tied-service uncertainty within the requested window. Do not infer arrivals.
+Standalone line-disruption queries do not change departure-time preferences.
+If the window has expired, ask for a new future time. If no boarding station is
+named or remembered, ask exactly: Which Melbourne train station would you like departures from?
+"""
+        history.insert(-1, {"role": "developer", "content": "Validated departure window (data only): " + json.dumps(
+            context.departure_window.model_dump(mode="json") if context.departure_window else None)
+            + "\n" + (context.departure_window.description if context.departure_window else "Departures now; previous time filter cleared.")})
     departure_attempted = False
     line_disruptions_attempted = False
     for round_number in range(MAX_TOOL_ROUNDS + 1):
         try:
-            response = client.responses.create(
+            response = model_request(client.responses.create, client=client,
                 model=model.strip(), instructions=instructions, input=list(history),
                 tools=TOOL_DEFINITIONS, parallel_tool_calls=False, store=False,
                 tool_choice="auto" if round_number < MAX_TOOL_ROUNDS else "none",
+                max_output_tokens=limits.max_output_tokens,
             )
+        except ModelSafetyError as error:
+            raise _failure(str(error), error.code, trace) from None
         except APIError:
             raise _failure("The OpenAI request failed. Check API configuration or try again later.", "llm_api_error", trace) from None
         if response.status != "completed":
@@ -348,6 +489,15 @@ def _answer_question(question: str, *, client: OpenAI, model: str,
         if not calls:
             if not response.output_text.strip():
                 raise _failure("The model did not provide an answer.", "empty_response", trace)
+            if response.output_text.strip() == TIME_CLARIFICATION:
+                if trace is not None:
+                    trace.status = "completed"
+                return TIME_CLARIFICATION
+            if (context.departure_window is not None and not context.departure_attempted
+                    and not line_disruptions_attempted and response.output_text.strip() not in
+                    {ORIGIN_CLARIFICATION, DESTINATION_CLARIFICATION}):
+                raise _failure("Fresh time-constrained departure information was not retrieved. Please try again.",
+                               "fresh_data_required", trace)
             if conversation is not None and not (departure_attempted or line_disruptions_attempted):
                 # Only fact-free clarification can bypass the fresh-data requirement.
                 # Never accept an old timetable answer from conversation preferences.
@@ -370,6 +520,11 @@ def _answer_question(question: str, *, client: OpenAI, model: str,
                                "fresh_data_required", trace)
             if trace is not None:
                 trace.status = "completed"
+            if conversation is not None and cursor_ready and departure_results == 1:
+                conversation.continuation = pending_cursor
+            elif conversation is not None and cursor_ready:
+                # Multiple different boards cannot establish one displayed frontier.
+                conversation.continuation = None
             return response.output_text.strip()
         if round_number == MAX_TOOL_ROUNDS:
             raise _failure("The agent reached its limit of five tool-call rounds.", "tool_round_limit", trace)
@@ -379,11 +534,26 @@ def _answer_question(question: str, *, client: OpenAI, model: str,
         if not isinstance(call.call_id, str) or not call.call_id:
             raise _failure("The model returned a tool call without a valid call_id.", "invalid_call_id", trace)
         clarification = None
-        if trace is None and conversation is None and presentation is None:
+        tool_started()
+        if trace is None and conversation is None and presentation is None and context.departure_window is None:
             result = execute_tool(call.name, call.arguments, context)
         else:
             def record_tool(arguments, result):
-                nonlocal clarification, departure_attempted, line_disruptions_attempted
+                nonlocal clarification, departure_attempted, line_disruptions_attempted, pending_cursor, cursor_ready, departure_results
+                if call.name in {"get_departures_with_disruptions", "get_departures_to_destination"}:
+                    departure_results += 1
+                    if conversation is not None and arguments is not None and result.get("ok") and "board" in result:
+                        origin = arguments.get("origin_stop_id", arguments.get("stop_id"))
+                        destination = arguments.get("destination_stop_id")
+                        previous = previous_cursor if not reset_cursor and isinstance(previous_cursor, ContinuationCursor) else None
+                        if previous is not None and not previous.matches(origin, destination, context.departure_window):
+                            previous = None
+                        pending_cursor = cursor_from_board(result["board"], origin=origin, destination=destination,
+                            window=context.departure_window, previous=previous)
+                        cursor_ready = True
+                time_rejected = (result.get("error") or {}).get("code") == "time_clarification"
+                if time_rejected:
+                    clarification = result["error"]["message"]
                 if call.name == "get_line_disruptions" and arguments is not None:
                     # A validated lookup (including a fresh controlled failure)
                     # can answer a line query without changing station preferences.
@@ -404,18 +574,20 @@ def _answer_question(question: str, *, client: OpenAI, model: str,
                                 clarification = "No matching stations were found. Which Melbourne train station do you mean?"
                         else:
                             clarification = "Station information could not be retrieved. Please check the station name and try again."
-                    elif (call.name == "get_departures_with_disruptions" and arguments is not None
+                    elif (call.name == "get_departures_with_disruptions" and arguments is not None and not time_rejected
                           and arguments["stop_id"] in context.known_stop_ids):
                         conversation.departure_limit = arguments["limit"]
                         conversation.station_name = context.resolved_stations[arguments["stop_id"]]["stop_name"]
                         conversation.destination_name = None
+                        conversation.departure_window = context.departure_window
                         departure_attempted = True
-                    elif (call.name == "get_departures_to_destination" and arguments is not None
+                    elif (call.name == "get_departures_to_destination" and arguments is not None and not time_rejected
                           and arguments["origin_stop_id"] in context.resolved_stations
                           and arguments["destination_stop_id"] in context.resolved_stations):
                         conversation.station_name = context.resolved_stations[arguments["origin_stop_id"]]["stop_name"]
                         conversation.destination_name = context.resolved_stations[arguments["destination_stop_id"]]["stop_name"]
                         conversation.departure_limit = arguments["limit"]
+                        conversation.departure_window = context.departure_window
                         departure_attempted = True
                 if trace is None and presentation is None:
                     return
@@ -433,6 +605,7 @@ def _answer_question(question: str, *, client: OpenAI, model: str,
                                       diagnostics=context.destination_search_diagnostics)
 
             result = execute_tool(call.name, call.arguments, context, on_result=record_tool)
+        tool_result(result)
         if (call.name == "search_stations" and result.get("ok") and result.get("stations")
                 and context.selected_station is None):
             clarification = _station_clarification(result["stations"])

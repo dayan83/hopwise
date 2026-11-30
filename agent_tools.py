@@ -16,8 +16,10 @@ import line_disruption_service
 from conversation import resolve_station
 from destination_policy import DestinationRequestPolicy
 from departure_notices import select_departure_notices
+from departure_time import DepartureWindow, TimeClarification
+from departure_continuation import ContinuationCursor, continuation_description
 from departure_presentation import (departure_time_description, passenger_delay_description,
-                                   passenger_search_description)
+                                   passenger_search_description, service_description)
 import ptv
 from models import Departure, DepartureBoard, Disruption
 
@@ -73,6 +75,14 @@ class ToolContext:
     resolved_stations: dict[int, dict] = field(default_factory=dict)
     selected_station: dict | None = None
     destination_search_diagnostics: dict | None = field(default=None, repr=False)
+    departure_window: DepartureWindow | None = None
+    clock: Callable[[], datetime] | None = field(default=None, repr=False)
+    departure_attempted: bool = False
+    continuation: ContinuationCursor | None = None
+    additional_count: int | None = None
+
+    def now(self):
+        return self.clock() if self.clock is not None else datetime.now(timezone.utc)
 
 
 def _error(code: str, message: str) -> dict:
@@ -114,8 +124,7 @@ def _board_output(board: DepartureBoard, *, reference_time: datetime, destinatio
     result = board.model_dump(mode="json")
     for item, entry in zip(result["departures"], board.departures, strict=True):
         departure = entry.departure
-        service_destination = (departure.destination_name or "").strip()
-        item["departure"]["service_label"] = f"{service_destination} service" if service_destination else None
+        item["departure"].update(service_description(departure, pattern=getattr(entry, "stopping_pattern", None)))
         item["departure"]["scheduled_local"] = _local(departure.scheduled_departure_utc, melbourne)
         item["departure"]["estimated_local"] = _local(departure.estimated_departure_utc, melbourne)
         item["departure"]["departure_time_description"] = departure_time_description(
@@ -143,11 +152,44 @@ def _board_output(board: DepartureBoard, *, reference_time: datetime, destinatio
 def _get_departures(arguments: DeparturesArguments, context: ToolContext) -> dict:
     if arguments.stop_id not in context.known_stop_ids:
         return _error("unverified_stop_id", "Use a stop_id returned by a successful station search in this question.")
+    if context.continuation is not None and not context.continuation.matches(arguments.stop_id, None, context.departure_window):
+        return _error("continuation_scope_changed", "Retrieve a new board for the changed journey before requesting additional trains.")
+    if context.departure_window is not None:
+        context.departure_window.request_time(context.now())
+    context.departure_attempted = True
+    options = {"departure_window": context.departure_window, "clock": context.now} if context.departure_window else {}
+    if context.continuation is not None:
+        options.update(continuation=context.continuation, clock=context.now)
     board = departure_service.get_departures_with_disruptions(
-        arguments.stop_id, max_results=arguments.limit, config=context.config, transport=context.transport)
-    retrieved = datetime.now(timezone.utc)
-    return {"ok": True, "timezone": "Australia/Melbourne", "board": _board_output(board, reference_time=retrieved),
-            "retrieved_at_utc": retrieved.isoformat()}
+        arguments.stop_id, max_results=arguments.limit, config=context.config, transport=context.transport,
+        **options)
+    retrieved = context.now()
+    if context.departure_window is not None:
+        board = board.model_copy(update={"departures": [entry for entry in board.departures
+            if context.departure_window.contains(
+                entry.departure.estimated_departure_utc or entry.departure.scheduled_departure_utc, now=retrieved)]})
+    output = {"ok": True, "timezone": "Australia/Melbourne", "board": _board_output(board, reference_time=retrieved),
+              "retrieved_at_utc": retrieved.isoformat()}
+    if context.departure_window is not None:
+        output["departure_window"] = context.departure_window.model_dump(mode="json")
+        output["time_filter_metadata"] = {"source_records": board.source_departure_count,
+            "unverifiable_times": board.time_filter_unknowns, "returned_count": len(board.departures),
+            "complete_timetable": False}
+        if board.time_filter_unknowns:
+            output["passenger_search_description"] = (
+                "Some returned services have unavailable departure times and could not be checked against the requested window.")
+    _add_continuation(output, context, arguments.limit)
+    return output
+
+
+def _add_continuation(output, context, limit):
+    if context.continuation is None or not output.get("ok"):
+        return
+    output["continuation"] = {"additional_count": limit,
+        "after_previously_shown_utc": context.continuation.boundary_utc.isoformat(),
+        "same_time_unshown_eligible": True, "complete_timetable": False}
+    description = continuation_description(limit, len(output["board"]["departures"]))
+    output["passenger_search_description"] = description + " " + (output.get("passenger_search_description") or "")
 
 
 def _get_departures_to_destination(arguments: DestinationDeparturesArguments, context: ToolContext) -> dict:
@@ -155,11 +197,18 @@ def _get_departures_to_destination(arguments: DestinationDeparturesArguments, co
         return _error("unverified_origin_stop_id", "Resolve an unambiguous origin with search_stations in this question.")
     if arguments.destination_stop_id not in context.resolved_stations:
         return _error("unverified_destination_stop_id", "Resolve an unambiguous destination with search_stations in this question.")
+    if context.continuation is not None and not context.continuation.matches(arguments.origin_stop_id, arguments.destination_stop_id, context.departure_window):
+        return _error("continuation_scope_changed", "Retrieve a new board for the changed journey before requesting additional trains.")
+    if context.departure_window is not None:
+        context.departure_window.request_time(context.now())
+    context.departure_attempted = True
     result = destination_service.get_departures_to_destination(
         arguments.origin_stop_id, arguments.destination_stop_id, limit=arguments.limit,
         candidate_limit=DESTINATION_CANDIDATE_LIMIT, max_pattern_requests=DESTINATION_PATTERN_REQUEST_LIMIT,
         request_policy=DestinationRequestPolicy.from_env(),
-        config=context.config, transport=context.transport, clock=lambda: datetime.now(timezone.utc))
+        config=context.config, transport=context.transport, clock=context.now,
+        **({"continuation": context.continuation} if context.continuation else {}),
+        **({"departure_window": context.departure_window} if context.departure_window else {}))
     context.destination_search_diagnostics = result.diagnostics.model_dump(mode="json")
     output = {"ok": result.status != "unavailable", "timezone": "Australia/Melbourne",
               "origin": dict(context.resolved_stations[arguments.origin_stop_id]),
@@ -168,6 +217,8 @@ def _get_departures_to_destination(arguments: DestinationDeparturesArguments, co
               "search_metadata": result.metadata.model_dump(mode="json"),
               "checked_at_utc": result.checked_at_utc.isoformat(),
               "ordering_scope": "confirmed_matches_within_inspected_candidates"}
+    if context.departure_window is not None:
+        output["departure_window"] = context.departure_window.model_dump(mode="json")
     # origin/destination are passenger selections. Nested departure.destination_name
     # remains the PTV run label; it never supplies the stopping-pattern evidence.
     if result.status == "unavailable":
@@ -184,6 +235,7 @@ def _get_departures_to_destination(arguments: DestinationDeparturesArguments, co
         limit_reached=result.metadata.search_limit_reached,
         returned_count=len(result.matches), requested_count=arguments.limit,
         ordering=result.diagnostics.ordering, source_coverage=result.metadata.source_coverage)
+    _add_continuation(output, context, arguments.limit)
     return output
 
 
@@ -253,8 +305,12 @@ def execute_tool(name: str, arguments_json: str, context: ToolContext, *,
             context.selected_station = None
             context.known_stop_ids.clear()
         return finish(_error("invalid_arguments", "Arguments must follow the tool schema: station or line names, positive searched stop IDs and an integer limit from 1 to 10."))
+    if name in {"get_departures_with_disruptions", "get_departures_to_destination"} and context.additional_count is not None:
+        arguments = arguments.model_copy(update={"limit": context.additional_count})
     try:
         result = handler(arguments, context)
+    except TimeClarification:
+        return finish(_error("time_clarification", "Please specify a new future Melbourne departure time; the remembered departure window has ended."), arguments)
     except (ptv.PTVRequestError, ValueError, ZoneInfoNotFoundError):
         if name == "search_stations":
             context.resolved_stations.clear()
