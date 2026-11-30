@@ -80,12 +80,12 @@ def run(state, question, script, fixture=None):
 
 def general(origin=5001):
     return [call("search_stations", query=NAMES[origin]),
-            call("get_departures_with_disruptions", stop_id=origin, limit=5), "Fresh departure information."]
+            call("get_departures_with_disruptions", stop_id=origin, limit=3), "Fresh departure information."]
 
 
 def journey(origin=5001, destination=9001):
     return [call("search_stations", query=NAMES[origin]), call("search_stations", query=NAMES[destination]),
-            call("get_departures_to_destination", origin_stop_id=origin, destination_stop_id=destination, limit=5),
+            call("get_departures_to_destination", origin_stop_id=origin, destination_stop_id=destination, limit=3),
             "Ringwood to Flinders Street. The associated Ringwood lift notice reports an access restriction. "
             "It does not establish that this train is delayed or cancelled; wider journey impact is unknown."]
 
@@ -337,7 +337,8 @@ def test_full_requests_and_identifiers_are_not_treated_as_station_only_replies(q
 def test_non_station_reply_reasks_pending_role_without_losing_intent_or_making_api_calls(question):
     state = ConversationState("Ringwood", 5, pending_clarification=pending())
     answer, client, _, transport = run(state, question, [])
-    assert answer == DESTINATION_CLARIFICATION and state.pending_clarification == pending()
+    expected = PendingClarification("destination", "journey_disruptions", "Ringwood", requested_count=2) if "next two" in question else pending()
+    assert answer == DESTINATION_CLARIFICATION and state.pending_clarification == expected
     assert not client.requests and not any(transport.match_counts)
 
 

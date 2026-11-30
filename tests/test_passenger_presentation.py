@@ -160,7 +160,7 @@ def test_relevance_evidence_and_material_access_notices_are_not_removed(monkeypa
 def test_concise_response_policy_keeps_material_warnings_and_diagnostic_detail():
     policy = ' '.join(agent.INSTRUCTIONS.split())
     for phrase in ('12-hour notation, without seconds', 'one journey heading and a compact row or bullet per service',
-                   'Use passenger_search_description', 'candidate counts and pattern-request budgets out of ordinary passenger answers',
+                   'Use search_presentation', 'without explaining search limits, candidate windows, earlier/later verification failures, pattern budgets or ordering codes',
                    'replacement-bus and major-delay notices', 'important accessibility impacts',
                    'Never suppress material safety or accessibility information', 'deduplicating shared notices',
                    'association alone is not proof', 'Never substitute a scheduled time',

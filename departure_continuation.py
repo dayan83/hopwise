@@ -17,6 +17,33 @@ CONTINUATION_BUFFER = 20
 CONTINUATION_CLARIFICATION = "Please retrieve a fresh departure board first so I can identify which additional trains to look for."
 
 
+def requested_count(question):
+    """An explicit passenger count, independent of the model's required limit field.
+
+    Numbers attached to train/service counts or 'next/more' are counts; times,
+    dates and platform numbers are not. Continuation versus absolute retrieval
+    remains the responsibility of additional_count().
+    """
+    text = question.casefold()
+    if re.search(r"\b(?:disruptions?|notices?|works|cancellations?|access|details)\b", text) and not re.search(r"\b(?:trains?|departures?|services?)\b", text):
+        return None
+    # A factual mention such as 'twenty trains cancelled' is not a requested board size.
+    if (re.search(r"\b(?:cancelled|canceled|cancellations?|delayed|disruptions?)\b", text)
+            and not re.search(r"\b(?:next|show|give|find|get|list|want|need|more|additional)\b", text)):
+        return None
+    tokens = re.findall(rf"\b({_COUNT})\s+(?:trains?|departures?|services?)\b", text)
+    tokens += re.findall(rf"\b({_COUNT})\s+(?:more|additional)\b", text)
+    tokens += re.findall(rf"\bnext\s+({_COUNT})\b", text)
+    values = {int(token) if token.isdecimal() else _NUMBERS[token] for token in tokens}
+    if not values and re.search(r"\bnext\s+(?:train|departure|service)\b", text):
+        values.add(1)
+    if not values:
+        return None
+    if len(values) != 1 or not 1 <= next(iter(values)) <= 10:
+        raise ValueError("Please request one count between one and ten trains.")
+    return values.pop()
+
+
 def additional_count(question, *, fallback):
     """None is an absolute lookup; integers request additional services.
 

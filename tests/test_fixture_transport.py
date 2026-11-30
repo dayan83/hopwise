@@ -57,7 +57,7 @@ def test_matches_fixture_and_returns_exact_fresh_body(fixture_data):
 def test_query_and_expansion_order_do_not_matter(fixture_data):
     fixture = FixtureTransport(fixture_data)
     entry = fixture_data["responses"][1]
-    query = [("expand", "3"), ("max_results", "5"), ("expand", "5"), ("expand", "2")]
+    query = [("expand", "3"), ("max_results", "3"), ("expand", "5"), ("expand", "2")]
     assert fixture.handle_request(request_for(entry, query=query)).json() == entry["response"]["body"]
     assert fixture.match_counts == (0, 1)
 
@@ -74,10 +74,10 @@ def test_auth_parameters_do_not_affect_matching_or_unused_descriptions(fixture_d
 
 @pytest.mark.parametrize("query", [
     {"max_results": "1", "expand": ["5", "2", "3"]},
-    {"max_results": "5", "expand": ["5", "2"]},
-    {"max_results": "5"},
-    {"max_results": "5", "expand": ["5", "2", "3"], "include_cancelled": "true"},
-    {"max_results": ["5", "5"], "expand": ["5", "2", "3"]},
+    {"max_results": "3", "expand": ["5", "2"]},
+    {"max_results": "3"},
+    {"max_results": "3", "expand": ["5", "2", "3"], "include_cancelled": "true"},
+    {"max_results": ["3", "3"], "expand": ["5", "2", "3"]},
 ])
 def test_semantic_parameter_mismatches_fail_closed(fixture_data, query):
     fixture = FixtureTransport(fixture_data)
@@ -103,7 +103,7 @@ def test_same_path_with_different_queries_selects_different_responses(fixture_da
     one["response"]["body"]["departures"] = one["response"]["body"]["departures"][:1]
     fixture_data["responses"].append(one)
     fixture = FixtureTransport(fixture_data)
-    for limit, count in [(1, 1), (5, 3)]:
+    for limit, count in [(1, 1), (3, 3)]:
         departures = get_departures_response(1101, max_results=limit, config=fixture.config, transport=fixture)
         assert len(departures.departures) == count
     assert fixture.match_counts == (0, 1, 1)
@@ -115,7 +115,7 @@ def test_unused_requests_are_explicit_and_repeated_requests_are_reusable(fixture
     assert fixture.unused_requests == [{"response_index": 2, **fixture_data["responses"][1]["request"]}]
     with pytest.raises(AssertionError, match="fixture_unused"):
         fixture.assert_all_used()
-    get_departures_response(1101, config=fixture.config, transport=fixture)
+    get_departures_response(1101, max_results=3, config=fixture.config, transport=fixture)
     fixture.assert_all_used()
     assert fixture.unused_requests == []
     assert fixture.match_counts == (1, 1)
@@ -270,7 +270,7 @@ def test_ambiguous_search_has_no_unique_match_or_departure_fixture():
     assert fixture.match_counts == (1,) and fixture.miss_count == 0
 
 
-def test_explicit_three_fixture_rejects_default_five_limit():
+def test_explicit_three_fixture_rejects_incorrect_five_limit():
     fixture = FixtureTransport.from_file(EVALS / "fixtures/richmond_next_three.json")
     with pytest.raises(FixtureMiss, match="fixture_miss"):
         get_departures_response(1101, max_results=5, config=fixture.config, transport=fixture)
@@ -286,14 +286,14 @@ def test_departure_failure_is_http_503_not_an_empty_board(caplog):
     context = ToolContext(config=fixture.config, transport=fixture)
     assert execute_tool("search_stations", '{"query":"Richmond"}', context)["ok"] is True
     with caplog.at_level("DEBUG"):
-        result = execute_tool("get_departures_with_disruptions", '{"stop_id":1101,"limit":5}', context)
+        result = execute_tool("get_departures_with_disruptions", '{"stop_id":1101,"limit":3}', context)
     assert result["ok"] is False
     assert result["error"]["code"] == "data_unavailable"
     assert "board" not in result and "retrieved_at_utc" not in result
     assert fixture.match_counts == (1, 1)
     fixture.assert_all_used()
     with pytest.raises(PTVRequestError, match="HTTP 503"):
-        get_departures_response(1101, config=fixture.config, transport=fixture)
+        get_departures_response(1101, max_results=3, config=fixture.config, transport=fixture)
     rendered = json.dumps(result) + caplog.text
     for value in (fixture.config.api_key, fixture.config.dev_id, "signature=",
                   "The timetable service is temporarily unavailable"):
@@ -306,7 +306,7 @@ def test_missing_unresolved_notice_fallback_fixture_fails_closed():
     fixture = FixtureTransport(data)
     context = ToolContext(config=fixture.config, transport=fixture, known_stop_ids={1101})
     with pytest.raises(FixtureMiss, match="fixture_miss"):
-        execute_tool("get_departures_with_disruptions", '{"stop_id":1101,"limit":5}', context)
+        execute_tool("get_departures_with_disruptions", '{"stop_id":1101,"limit":3}', context)
     assert fixture.match_counts == (0, 1)
     assert fixture.miss_count == 1
 

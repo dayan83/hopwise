@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 import streamlit as st
 
 from agent_presentation import DepartureSnapshot
-from departure_presentation import passenger_time
+from departure_presentation import passenger_time, search_presentation
 from card_presentation import DELAY_BAND_HELP, delay_indicator
 
 
@@ -23,10 +23,18 @@ def render_board_header(view: DepartureSnapshot):
     if view.departure_window is not None:
         st.write(view.departure_window.description)
 
-    if view.passenger_search_description:
-        # This is already-qualified backend wording. Never parse it to drop or
-        # combine earlier, tied, later or source-coverage uncertainty.
-        st.warning(view.passenger_search_description, icon=":material/warning:")
+    presentation = view.search_presentation
+    if presentation is None:
+        # Legacy snapshots have no detailed display classification. Use their
+        # typed status/count/timestamps; never inspect their old warning prose.
+        presentation = search_presentation(returned_count=count, requested_count=view.requested_count,
+            partial=view.status == "partial", missing_times=sum(
+                row.scheduled_departure_utc is None and row.estimated_departure_utc is None
+                for row in view.services))
+    if presentation.coverage_caption:
+        st.caption(presentation.coverage_caption)
+    if presentation.information_warning:
+        st.warning(presentation.information_warning, icon=":material/warning:")
 
 
 def render_board_footer(view: DepartureSnapshot):
@@ -35,11 +43,12 @@ def render_board_footer(view: DepartureSnapshot):
     st.caption(estimate_help + "Snapshot · Not automatically refreshed.")
 
 
-def render_train_details(view: DepartureSnapshot):
+def render_train_details(view: DepartureSnapshot, *, include_header=True):
     """Display exactly this turn's validated board, in its original order."""
-    render_board_header(view)
+    if include_header:
+        render_board_header(view)
     destination = view.destination if view.board_type == "destination_matches" else None
-    if not view.services and not view.passenger_search_description:
+    if not view.services:
         st.info("No confirmed matching services were returned for this lookup." if destination else
                 "No departures were returned for this lookup.")
 

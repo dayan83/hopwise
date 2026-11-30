@@ -159,7 +159,7 @@ def test_offline_rescore_writes_new_reports_and_preserves_original_outputs_and_r
     assert len(reports) == 2
     for report in reports:
         summary = json.loads(report.read_text(encoding="utf-8"))
-        assert summary["original_checks_version"] == 2 and summary["checks_version"] == 10
+        assert summary["original_checks_version"] == 2 and summary["checks_version"] == 11
         assert summary["original_metrics"]["turns_answer_checks_passed"] == 3
         assert summary["scenarios_orchestration_passed"] == summary["scenarios_passed"] == 5
         assert summary["answer_status_counts"] == {"verified": 8, "factual_mismatch": 0, "unrecognized_format": 0}

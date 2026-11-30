@@ -15,7 +15,7 @@
           "tool": "get_departures_with_disruptions",
           "arguments": {
             "stop_id": 1101,
-            "limit": 5
+            "limit": 3
           }
         },
         {
@@ -53,7 +53,7 @@
           "tool": "get_departures_with_disruptions",
           "arguments": {
             "stop_id": 1101,
-            "limit": 5
+            "limit": 3
           }
         },
         {
@@ -71,7 +71,7 @@
           "tool": "get_departures_with_disruptions",
           "arguments": {
             "stop_id": 1102,
-            "limit": 5
+            "limit": 3
           }
         },
         {
@@ -108,7 +108,7 @@
           "tool": "get_departures_with_disruptions",
           "arguments": {
             "stop_id": 1101,
-            "limit": 5
+            "limit": 3
           }
         },
         {

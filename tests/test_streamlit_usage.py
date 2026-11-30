@@ -228,7 +228,7 @@ def test_clarification_is_published_between_chat_turns_with_fresh_fixture_backed
          {"tool": "search_stations", "arguments": {"query": "Flinders Street"}},
          {"tool": "get_departures_to_destination", "arguments": {
              "origin_stop_id": 5001, "destination_stop_id": 9001, "limit": 5}},
-         {"answer": "Ringwood to Flinders Street. The Ringwood lift access notice is associated; specific train impact is unknown."}],
+         {"answer": "The Ringwood lift access notice is associated; specific train impact is unknown."}],
     ])
     transports = []
     def answer(question, *, conversation, presentation):
@@ -250,6 +250,13 @@ def test_clarification_is_published_between_chat_turns_with_fresh_fixture_backed
     assert state.station_name == "Ringwood" and state.destination_name == "Flinders Street"
     assert state.pending_clarification is None
     assert first.session_state["chat_messages"][-1]["departure_view"]["destination"]["stop_name"] == "Flinders Street"
+    assert first.session_state["chat_messages"][-1]["departure_view"]["requested_count"] == 3
+    assert first.session_state["chat_messages"][-1]["response_intent"] == "journey_disruptions"
+    last = first.chat_message[-1]
+    assert "Disruption information" in [item.value for item in last.subheader]
+    assert "Confirmed departures" in [item.value for item in last.subheader]
+    assert "The Ringwood lift access notice is associated; specific train impact is unknown." in [item.value for item in last.markdown]
+    assert state.departure_limit is None  # The default three is not an explicit preference.
     assert [sum(item.match_counts) for item in transports] == [2, 0, 4]
     assert all(item.miss_count == 0 for item in transports)
     first.button(key="new_conversation").click().run()

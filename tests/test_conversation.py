@@ -49,7 +49,7 @@ class ScriptedClient:
         return next(self.script)
 
 
-def fixture_data(case_id="richmond_departures", limit=5):
+def fixture_data(case_id="richmond_departures", limit=3):
     data = json.loads((EVALS / "fixtures" / f"{case_id}.json").read_text(encoding="utf-8"))
     if len(data["responses"]) > 1:
         entry = data["responses"][1]
@@ -59,7 +59,7 @@ def fixture_data(case_id="richmond_departures", limit=5):
     return data
 
 
-def run_turn(state, fixture, question, *, query="Richmond", stop_id=1101, limit=5, answer="Fresh departure results."):
+def run_turn(state, fixture, question, *, query="Richmond", stop_id=1101, limit=3, answer="Fresh departure results."):
     client = ScriptedClient([
         tool("search_stations", {"query": query}, "search"),
         tool("get_departures_with_disruptions", {"stop_id": stop_id, "limit": limit}, "departures"),
@@ -89,7 +89,7 @@ def test_follow_up_revalidates_station_fetches_two_fresh_departures_and_carries_
     state = ConversationState()
     first = FixtureTransport(fixture_data())
     _, first_client, _ = run_turn(state, first, "What are the next trains from Richmond?")
-    assert state.preferences() == {"station_name": "Richmond", "departure_limit": 5}
+    assert state.preferences() == {"station_name": "Richmond", "departure_limit": None}
     assert first.match_counts == (1, 1)
 
     data = fixture_data(limit=2)
@@ -98,7 +98,7 @@ def test_follow_up_revalidates_station_fetches_two_fresh_departures_and_carries_
     departure.update(estimated_departure_utc="2026-11-17T22:59:00Z", platform_number="8")
     second = FixtureTransport(data)
     _, client, _ = run_turn(state, second, "What about just the next two?", limit=2)
-    assert preferences(client) == {"station_name": "Richmond", "departure_limit": 5}
+    assert preferences(client) == {"station_name": "Richmond", "departure_limit": None}
     assert state.preferences() == {"station_name": "Richmond", "departure_limit": 2}
     payload = result(client)
     assert len(payload["board"]["departures"]) == 2
@@ -222,7 +222,7 @@ def test_separate_conversation_objects_do_not_share_station_or_count():
              "Next trains from Glen Waverley?", query="Glen Waverley", stop_id=1103)
     run_turn(first, FixtureTransport(fixture_data(limit=2)), "Next two?", limit=2)
     assert first.preferences() == {"station_name": "Richmond", "departure_limit": 2}
-    assert second.preferences() == {"station_name": "Glen Waverley", "departure_limit": 5}
+    assert second.preferences() == {"station_name": "Glen Waverley", "departure_limit": None}
 
 
 def test_remembered_station_does_not_make_any_stop_id_trusted_without_new_search():

@@ -636,13 +636,17 @@ impact at the boarding stop; unclear associated warnings still receive a short,
 labelled summary. Important safety/accessibility information must remain visible,
 including uncertain impacts. No prose classifier filters or deletes notices.
 
-`passenger_search_description()` supplies a deterministic limitation sentence,
-for example **Some services could not be verified, so an earlier matching train
-may be available.** It also explains a shortfall among the services checked,
-without reciting candidate/request counters. All counters, original reasons and
-verification metadata remain in the tool result and sanitized trace. Model
-instructions control conciseness and notice emphasis; offline scripted tests do
-not establish real-model compliance with that guidance.
+`passenger_search_description()` retains detailed deterministic qualifications
+internally. `search_presentation()` derives a separate frozen display summary from
+structured metadata, ordering evidence and reason counts. Routine uncertainty
+uses **Other services may be available.**; unavailable train information and
+missing timing evidence retain a prominent, nontechnical warning. The adapter
+adds this summary to both departure tool outputs; the snapshot copies it for
+native Streamlit rendering. Accurate returned counts and all existing notice
+warnings are preserved. All counters, original reasons and verification metadata
+remain in the tool result and sanitized trace. Model instructions request the
+same short caption for conversational answers; offline scripted tests do not
+establish real-model compliance with that guidance.
 
 ## UI state, tracing and credentials
 
@@ -706,7 +710,11 @@ the origin, and count-only follow-ups preserve both. Intent and station roles ar
 interpreted by the LLM; Python commits names only from current-turn validated
 tool arguments. An accepted general departure call clears the destination instead
 of silently applying an old filter. With no remembered count, the defaults remain
-five general departures or three destination matches (one for "the next train").
+three general departures or destination matches (one for "the next train").
+The application resolves explicit train counts in Python and applies the effective
+limit before retrieval: explicit count, otherwise remembered explicit preference,
+otherwise three. The implicit default leaves `departure_limit` unset. Additional
+counts still use the existing continuation parser/cursor; they are not absolute totals.
 
 The last validated station roles and count are remembered even if retrieval fails,
 allowing a retry. No failed retrieval supplies an old board.
@@ -725,7 +733,8 @@ journey planning. Natural-language intent/count interpretation and final wording
 still depend on the LLM and need real-model evaluation.
 
 Increment 20H.1 adds an immutable `PendingClarification`: the requested station role,
-a `departures` or `journey_disruptions` intent tag and validated station-name hints.
+a `departures` or `journey_disruptions` intent tag, validated station-name hints
+and, from 20H.2, an optional validated explicit count to carry through clarification.
 It retains no raw question, stop IDs or transport facts. A short name reply fills
 that role; narrow explicit `from`/`to` corrections override it. Full new questions
 follow the ordinary path and replace pending clarification. Names remain untrusted
@@ -1397,6 +1406,7 @@ Snapshot contents:
 | `confirmed_destination_stop_id` | Populated only for rows in a successful destination tool's already confirmed matches, never from the PTV service label. Always absent on an ordinary board. |
 | Disruption IDs | Preserve `None` versus an empty ID tuple and the separate authoritative `unresolved_disruption_ids`. IDs intentionally excluded from the main notice list are not automatically unresolved. |
 | `passenger_search_description` | Existing destination-search qualification, copied unchanged apart from credential/URL redaction. No destination-search warning is fabricated for ordinary boards. |
+| `search_presentation` | Frozen, typed coverage caption and important-information warning derived from existing structured evidence. The detailed search description is retained internally. Optional for legacy snapshots. |
 | `notices` | Only records selected by 20A's `main` list, with status/date bounds, category/reason, actual source categories/associations and per-service assessments. |
 | `all_clear_supported` | Always false; an empty main notice list does not establish normal operation. |
 
@@ -1501,18 +1511,26 @@ snapshot check date/time shares one compact line with the count. The estimate
 explanation and no-automatic-refresh message form one footer below the cards.
 Zero-delay badges are omitted; both source timestamps remain visible.
 
-Search qualifications are displayed verbatim once. The presentation snapshot has
-no separate ordering counters with which to safely shorten earlier, same-time,
-later or source-coverage uncertainty. No passenger-text parsing is introduced.
+Routine search qualifications use one neutral caption from `search_presentation`,
+without technical earlier/same-time/later or source-window wording. Important
+unavailable-information warnings remain prominent. The original qualifications
+and diagnostic distinctions remain internally available; no passenger-text
+parsing or search/ordering changes are introduced.
 Main notices retain visible titles, full descriptions, original status and the
 journey-relevant versus serious-uncertain distinction in a compact warning block;
 no material selected warning text is moved behind an expander. The 20E.1 single
 response view replaces the earlier tab layout; message content, diagnostics and backend behaviour are preserved. Native
 column stacking is enabled for mobile; visual fit still needs browser inspection.
 The 20E.2 header/favicon use unchanged local owner-supplied PNG assets. Broader
-`on_request` notice expansion is deferred until validated request/scope metadata
-can preserve 20A's explicit-request policy; existing main indirect warnings and
-full-text mixed-tool responses are retained.
+`on_request` notice expansion into cards remains deferred. 20H.2 carries an explicit
+per-turn `response_intent` from the question or pending clarification through
+`PresentationCollector` to the saved assistant message. A journey-disruption
+answer is rendered visibly above a covered single board. Once usable cards are
+staged, the final model instruction requests only the disruption explanation,
+including relevant on-request details and uncertainty, without duplicating the
+train list. Mixed-tool/empty/error paths keep the existing full-text fallback.
+Projection and publication rules, source main-notice selection and the string-return
+agent interface are unchanged; no additional retrieval or model request is added.
 
 ### Evidence-based passenger direction labels (20D.2)
 

@@ -74,7 +74,7 @@ class FakeOpenAI:
                                status="completed", output=output, output_text=reply.get("answer", ""))
 
 
-def replies(*, scenario_id=None, stale_answer=False, failed_followup=False, wrong_limit=False):
+def replies(*, scenario_id=None, stale_answer=False, failed_followup=False):
     scripts = json.loads(multiturn.SCRIPTS_PATH.read_text(encoding="utf-8"))["scenarios"]
     values = []
     for scenario, turns in scripts.items():
@@ -89,8 +89,6 @@ def replies(*, scenario_id=None, stale_answer=False, failed_followup=False, wron
                     message["answer"] = FLINDERS if scenario == "change_station" and turn == "2" else RICHMOND
                     if scenario == "retain_station_context" and turn == "2":
                         message["answer"] = RICHMOND if stale_answer else REFRESHED
-                if wrong_limit and scenario == "retain_station_context" and turn == "2" and "limit" in message.get("arguments", {}):
-                    message["arguments"]["limit"] = 5
                 values.append(message)
     return values
 
@@ -182,7 +180,7 @@ def test_real_cli_runs_actual_agent_with_fake_sdk_and_only_fixture_ptv(tmp_path,
     assert all(check["passed"] for check in summary["isolation_checks"])
     assert len({turn["fixture_instance_id"] for item in results for turn in item["turns"]}) == 8
     second = results[0]["turns"][1]
-    assert second["preferences_sent"] == {"station_name": "Richmond", "departure_limit": 5}
+    assert second["preferences_sent"] == {"station_name": "Richmond", "departure_limit": None}
     assert second["question_sent"] == "What about the next two?"
     assert second["fixture_coverage"]["match_counts"] == [1, 1]
     assert second["requested_tool_calls"][1]["arguments"] == {"stop_id": 1101, "limit": 2}
@@ -227,8 +225,9 @@ def test_successful_tools_do_not_make_a_stale_final_answer_pass(tmp_path, monkey
     assert {"recognized_service_count", "answer.310101.estimated_local", "answer.310101.platform"} <= failed_ids
 
 
-def test_fixture_miss_in_real_mode_is_controlled_and_cannot_reach_live_ptv(tmp_path, monkeypatch):
-    install_fake(monkeypatch, replies(scenario_id="retain_station_context", wrong_limit=True))
+def test_fixture_miss_in_real_mode_is_controlled_and_cannot_reach_live_ptv(tmp_path, monkeypatch, force_fixture_miss):
+    force_fixture_miss("richmond_followup_two")
+    install_fake(monkeypatch, replies(scenario_id="retain_station_context"))
     summary = multiturn.run_real_suite(enabled=True, model="fake-model-alias", scenario_id="retain_station_context", results_dir=tmp_path)
     assert summary["fixture_misses"] == summary["turns_with_errors"] == 1
     _, _, results = saved(tmp_path)

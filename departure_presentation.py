@@ -5,10 +5,55 @@ from functools import lru_cache
 import json
 from math import floor
 from pathlib import Path
+from typing import Literal
 from zoneinfo import ZoneInfo
+
+from pydantic import BaseModel, ConfigDict
 
 from models import Departure, StoppingPattern
 from stopping_pattern_service import verify_destination
+
+
+class SearchPresentation(BaseModel):
+    """Passenger display only; diagnostic descriptions and evidence stay intact."""
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid", hide_input_in_errors=True)
+    coverage_caption: Literal["Other services may be available."] | None = None
+    information_warning: Literal[
+        "Some departure times are unavailable. Please check again before travelling.",
+        "Matching train information could not be confirmed. Please try again.",
+        "Some train information is currently unavailable. Please try again.",
+    ] | None = None
+
+
+def search_presentation(*, returned_count: int, requested_count: int,
+                        metadata=None, ordering=None, unknown_reasons=None,
+                        missing_times: int = 0, continuation: bool = False,
+                        partial: bool = False) -> SearchPresentation:
+    """Classify existing structured evidence without changing search decisions.
+
+    A resolved requested prefix is not global timetable completeness. Unchecked
+    later services alone need no warning when that prefix is resolved. Source
+    truncation, count shortfalls and unresolved ordering get one neutral caption.
+    """
+    metadata, ordering, reasons = metadata or {}, ordering or {}, unknown_reasons or {}
+    limited = (partial or continuation or returned_count < requested_count
+        or metadata.get("search_limit_reached", False)
+        or metadata.get("source_coverage") == "limited"
+        or metadata.get("ordering_confidence") in {"unresolved_within_window", "insufficient_matches"}
+        or ordering.get("relevant_unknowns", 0) > 0)
+    unknown = metadata.get("unknown_verifications", 0) + metadata.get("outside_selection_unknowns", 0)
+    warning = None
+    if reasons.get("pattern_unavailable", 0) or reasons.get("api_unhealthy", 0):
+        # These codes establish unavailable evidence, not a proven PTV outage.
+        warning = "Some train information is currently unavailable. Please try again."
+    elif missing_times or reasons.get("missing_departure_time", 0):
+        warning = "Some departure times are unavailable. Please check again before travelling."
+    elif returned_count == 0 and unknown:
+        warning = "Matching train information could not be confirmed. Please try again."
+    return SearchPresentation(
+        coverage_caption="Other services may be available." if limited else None,
+        information_warning=warning)
 
 
 @lru_cache(maxsize=1)
@@ -141,7 +186,7 @@ def departure_time_description(scheduled: datetime | None, estimated: datetime |
 def passenger_search_description(*, unknown_count: int, limit_reached: bool,
                                  returned_count: int, requested_count: int,
                                  ordering=None, source_coverage: str | None = None) -> str | None:
-    """Explain a bounded search without exposing candidate or request counters."""
+    """Retain detailed search qualifications for diagnostics and legacy callers."""
     if ordering is not None:
         parts = []
         if returned_count < requested_count:

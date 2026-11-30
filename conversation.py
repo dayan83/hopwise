@@ -10,6 +10,7 @@ from departure_continuation import ContinuationCursor
 
 ORIGIN_CLARIFICATION = "Which Melbourne train station would you like departures from?"
 DESTINATION_CLARIFICATION = "Which Melbourne train station would you like to travel to?"
+DEFAULT_DEPARTURE_COUNT = 3
 
 
 CONVERSATION_INSTRUCTIONS = """
@@ -18,7 +19,9 @@ station_name is the boarding origin; destination_name, when present, is the requ
 For short follow-ups, retain the remembered origin and destination unless the user changes them.
 Changing only the origin preserves the destination; changing only the destination preserves the origin.
 A count-only follow-up retains both stations. Use the explicit count, otherwise the remembered
-departure_limit; with no count preference use 5 for general departures or 3 for destination queries.
+departure_limit; with no explicit count preference use 3 for both general and destination queries.
+An implicit default does not become an explicit passenger count preference.
+Retain an explicit pending requested_count across station clarification.
 An explicit request for the next train means limit=1.
 For a fresh general departure question without a destination (for example, 'What are the next
 trains from Richmond?'), use get_departures_with_disruptions, not a remembered destination filter.
@@ -56,12 +59,13 @@ ClarificationIntent = Literal["departures", "journey_disruptions"]
 
 @dataclass(frozen=True)
 class PendingClarification:
-    """Only station-name hints and an intent tag; no IDs, facts or raw questions."""
+    """Station/intent/count hints only; no IDs, transport facts or raw questions."""
 
     role: StationRole
     intent: ClarificationIntent = "departures"
     origin_name: str | None = None
     destination_name: str | None = None
+    requested_count: int | None = None
 
 
 @dataclass(frozen=True)
@@ -115,7 +119,7 @@ def starts_new_request(question: str) -> bool:
 
 def clarification_intent(question: str) -> ClarificationIntent:
     return ("journey_disruptions" if re.search(
-        r"\b(?:disruptions?|cancellations?|cancelled|delays?|replacement|works|affect|impact)\b",
+        r"\b(?:disruptions?|notices?|cancellations?|cancelled|replacement|works|affect|impact)\b",
         question, re.I) else "departures")
 
 

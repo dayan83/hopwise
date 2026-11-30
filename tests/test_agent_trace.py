@@ -95,7 +95,7 @@ def test_trace_records_search_and_departures(services):
     assert departures["sequence"] == 2
     assert departures["tool_name"] == "get_departures_with_disruptions"
     assert departures["call_id"] == "call-departures"
-    assert departures["arguments"] == {"stop_id": 4321, "limit": 5}
+    assert departures["arguments"] == {"stop_id": 4321, "limit": 3}
     assert departures["ok"] is True
     board = departures["result"]["board"]
     first = board["departures"][0]
@@ -172,7 +172,7 @@ def test_tracing_does_not_change_requests_results_or_service_calls(services):
     (tool(arguments='{"query":"Ri","api_key":"raw-secret"}'), "invalid_arguments", None),
     (tool(arguments="raw-secret, invalid JSON"), "invalid_arguments", None),
     (tool("get_departures_with_disruptions", '{"stop_id":999,"limit":5}'),
-     "unverified_stop_id", {"stop_id": 999, "limit": 5}),
+     "unverified_stop_id", {"stop_id": 999, "limit": 3}),
 ])
 def test_rejected_calls_record_only_validated_arguments(response, code, arguments, services):
     trace = AgentTrace()

@@ -48,8 +48,17 @@ def offline(monkeypatch):
 
 def plan(case_id="one_confirmed"):
     case = CASES[case_id]
+    answer = SCRIPTS["answers"][case_id]
+    # Script the UI-specific response contract; leave historical evaluation
+    # answers unchanged. The UI provides the train list, not another model list.
+    if case_id == "explicit_notice_details":
+        answer = ("Broader notice details: Southern Cross has no step-free access to platform 1 during lift maintenance. "
+                  "Its effect on this journey is unconfirmed. Station access improvements are general context; "
+                  "neither notice proves an impact on this train.")
+    elif case_id == "journey_disruption_question":
+        answer = "No applicable disruption notice details were returned in this lookup; this is not an all-clear. Actual journey impact is unknown."
     return {"question": case["question"], "fixture": answer_quality.build_fixture(case, DATA),
-            "steps": [*deepcopy(SCRIPTS["calls"][case_id]), {"answer": SCRIPTS["answers"][case_id]}]}
+            "steps": [*deepcopy(SCRIPTS["calls"][case_id]), {"answer": answer}]}
 
 
 class Client(ScriptedClient):
@@ -152,13 +161,14 @@ def test_submission_saves_finalized_json_and_preserves_answer_without_extra_call
     execution = executions[0]
     snapshot = execution["collector"].snapshot
     message = application.session_state["chat_messages"][-1]
-    assert message == {"role": "assistant", "content": execution["answer"], "departure_view": snapshot.model_dump(mode="json")}
+    intent = "journey_disruptions" if case_id in {"explicit_notice_details", "journey_disruption_question"} else "departures"
+    assert message == {"role": "assistant", "content": execution["answer"], "departure_view": snapshot.model_dump(mode="json"), "response_intent": intent}
     assert json.loads(json.dumps(message)) == message
     assert DepartureSnapshot.model_validate_json(json.dumps(message["departure_view"])) == snapshot
     assert not application.chat_message[1].expander
-    assert SCRIPTS["answers"][case_id] not in [item.value for item in application.chat_message[1].markdown]
+    assert (execution["answer"] in [item.value for item in application.chat_message[1].markdown]) == (intent == "journey_disruptions")
     board = details(application)
-    assert len(board.subheader) == 1 + len(snapshot.services)
+    assert len(board.subheader) == (3 if intent == "journey_disruptions" else 1) + len(snapshot.services)
     assert ("Est." if snapshot.services[0].estimated_departure_utc else "Real-time estimate unavailable.") in text(board)
     counts = execution["transport"].match_counts
     assert counts == (1,) * len(item["fixture"]["responses"])
@@ -295,8 +305,9 @@ def test_saved_times_use_melbourne_helper_and_original_reference_date(monkeypatc
 def test_partial_search_qualification_is_shown_once_and_only_confirmed_services_get_cards(monkeypatch):
     view = saved("shortfall_earlier_unknown")
     board = details(history(monkeypatch, view), 0)
-    assert [item.value for item in board.warning] == [view["passenger_search_description"]]
-    assert "earlier" in board.warning[0].value
+    assert not board.warning
+    assert [item.value for item in board.caption].count("Other services may be available.") == 1
+    assert view["passenger_search_description"] not in text(board)
     assert len(board.subheader) == 2 and "Lilydale service" in text(board)
     assert "Belgrave service" not in text(board)
 
@@ -307,7 +318,7 @@ def test_partial_search_qualification_is_shown_once_and_only_confirmed_services_
     ("later", "Some later services could not be verified."),
     ("limited_source", "The search covered a limited set of services."),
 ])
-def test_search_uncertainty_is_preserved_verbatim_from_the_published_snapshot(monkeypatch, scenario, expected):
+def test_search_uncertainty_remains_internal_while_one_caption_is_displayed(monkeypatch, scenario, expected):
     case = deepcopy(CASES["shortfall_earlier_unknown"])
     if scenario in ("same_time", "later"):
         offset = 180 if scenario == "same_time" else 300
@@ -321,10 +332,84 @@ def test_search_uncertainty_is_preserved_verbatim_from_the_published_snapshot(mo
     snapshot = executions[0]["collector"].snapshot
     assert expected in snapshot.passenger_search_description
     board = details(application)
-    assert [item.value for item in board.warning] == [snapshot.passenger_search_description]
-    assert text(board).count(snapshot.passenger_search_description) == 1
+    assert not board.warning
+    assert [item.value for item in board.caption].count("Other services may be available.") == 1
+    assert snapshot.passenger_search_description not in text(board)
     assert executions[0]["transport"].miss_count == 0
     assert "globally earliest" not in text(board)
+
+
+def test_two_confirmed_trains_display_normally_with_one_neutral_caption(monkeypatch):
+    item = plan("multiple_confirmed")
+    item["question"] = "Show me the next three trains from Richmond to Blackburn"
+    item["steps"][-2]["arguments"]["limit"] = 3
+    _, executions = install(monkeypatch, [item])
+    board = details(ask(app(), item["question"]))
+    snapshot = executions[0]["collector"].snapshot
+    assert len(cards(board)) == len(snapshot.services) == 2 and snapshot.requested_count == 3
+    assert "2 confirmed trains" in text(board)
+    assert not board.warning
+    assert text(board).count("Other services may be available.") == 1
+    for internal in ("search limits", "candidate", "could not be verified", "ordering confidence"):
+        assert internal not in text(board).lower()
+    assert "Only 2 matching services" in snapshot.passenger_search_description
+
+
+@pytest.mark.parametrize("case_id", ["multiple_confirmed", "ordinary_departure_board"])
+def test_fulfilled_verified_boards_have_no_routine_warning_or_completeness_claim(monkeypatch, case_id):
+    view = saved(case_id)
+    board = details(history(monkeypatch, view), 0)
+    assert not board.warning and "Other services may be available." not in text(board)
+    assert len(cards(board)) == 2
+    assert "exhaustive" not in text(board).lower() and "globally" not in text(board).lower()
+
+
+def test_partial_provider_failure_remains_prominent_with_confirmed_trains(monkeypatch):
+    item = plan("multiple_confirmed")
+    pattern = next(row for row in item["fixture"]["responses"] if "/pattern/" in row["request"]["path"])
+    pattern["response"] = {"status_code": 503, "body": {"message": "Synthetic provider failure"}}
+    _, executions = install(monkeypatch, [item])
+    board = details(ask(app(), item["question"]))
+    assert len(cards(board)) == 1
+    assert [item.value for item in board.warning] == ["Some train information is currently unavailable. Please try again."]
+    assert text(board).count("Other services may be available.") == 1
+    assert executions[0]["transport"].miss_count == 0
+
+
+def test_unresolved_notice_details_do_not_hide_known_accessibility_warnings(monkeypatch):
+    view = saved("relevant_access_warning")
+    view["services"][0]["unresolved_disruption_ids"] = [9999]
+    board = details(history(monkeypatch, view), 0)
+    assert any(view["notices"][0]["title"] in item.value for item in board.warning)
+    assert "Some associated disruption notice details are unavailable" in text(board)
+    assert "does not establish that there are no disruptions" in text(board)
+    assert "Other services may be available." not in text(board)
+
+
+def test_legacy_snapshot_uses_typed_status_and_count_without_parsing_warning_text(monkeypatch):
+    view = saved("shortfall_earlier_unknown")
+    view.pop("search_presentation")
+    original = deepcopy(view)
+    board = details(history(monkeypatch, view), 0)
+    assert not board.warning and text(board).count("Other services may be available.") == 1
+    assert view["passenger_search_description"] not in text(board)
+    assert view == original
+
+
+def test_rendering_keeps_full_uncertainty_and_diagnostics_internally(monkeypatch):
+    from agent_trace import AgentTrace
+    collector, trace = PresentationCollector(), AgentTrace()
+    _, _, _ = execute(plan("shortfall_earlier_unknown"), presentation=collector, trace=trace)
+    original = deepcopy(trace.as_dict())
+    record = trace.tool_calls[-1]
+    assert record["result"]["search_metadata"]["candidate_limit"] == 20
+    assert record["result"]["search_metadata"]["max_pattern_requests"] == 10
+    assert record["diagnostics"]["ordering"]["earlier"] == 1
+    assert record["diagnostics"]["unknown_by_reason"]
+    assert "earlier" in record["result"]["passenger_search_description"]
+    board = details(history(monkeypatch, collector.snapshot.model_dump(mode="json")), 0)
+    assert "earlier" not in text(board).lower() and not board.warning
+    assert trace.as_dict() == original
 
 
 @pytest.mark.parametrize("case_id", ["ordinary_departure_board", "one_confirmed"])
@@ -334,12 +419,14 @@ def test_successful_empty_boards_have_meaningful_details_without_all_clear(monke
         if "/departures/" in response["request"]["path"]:
             response["response"]["body"]["departures"] = []
     item["steps"][-1] = {"answer": "No departures were returned; no confirmed matching services are available in this search."}
-    install(monkeypatch, [item])
+    _, executions = install(monkeypatch, [item])
     board = details(ask(app(), item["question"]))
     assert len(board.subheader) == 1 and not cards(board)
     assert ("0 departures shown" if case_id == "ordinary_departure_board" else "0 confirmed trains") in board.markdown[0].value
     assert "No departures were returned" in text(board) or "No confirmed matching services" in text(board)
     assert "no disruptions" not in text(board).lower()
+    assert text(board).count("Other services may be available.") == 1
+    assert "Do not repeat the coverage caption or information_warning" in executions[0]["client"].requests[-1]["instructions"]
 
 
 @pytest.mark.parametrize("case_id,qualification", [
@@ -414,7 +501,8 @@ def test_zero_confirmed_services_with_unknown_pattern_is_not_an_error_or_all_cle
     board = details(application)
     assert view["status"] == "partial" and not view["services"]
     assert len(board.subheader) == 1 and len(board.warning) == 1
-    assert "could not be verified" in board.warning[0].value
+    assert board.warning[0].value == "Matching train information could not be confirmed. Please try again."
+    assert "could not be verified" in view["passenger_search_description"]  # Internal detail is preserved.
     assert not board.error and "no disruptions" not in text(board).lower()
 
 
@@ -492,7 +580,7 @@ def test_followups_save_their_own_fresh_boards_without_mutating_history(monkeypa
     assert len({id(row["collector"]) for row in executions}) == len(items)
     first, last = previous[1]["departure_view"], previous[-1]["departure_view"]
     if scenario == "retain_station_context":
-        assert first["requested_count"] == 5 and last["requested_count"] == 2
+        assert first["requested_count"] == 3 and last["requested_count"] == 2
         assert first["services"][0]["run_ref"] != last["services"][0]["run_ref"]
         assert first["retrieved_at_utc"] != last["retrieved_at_utc"]
     elif scenario == "change_origin_retain_destination":
@@ -609,7 +697,7 @@ def test_diagnostic_toggle_keeps_saved_cards_and_does_not_refetch(monkeypatch):
     assert executions[0]["transport"].match_counts == counts
 
 
-def test_cards_are_primary_without_an_automatic_duplicate_narrative(monkeypatch):
+def test_requested_notice_explanation_is_visible_without_a_duplicate_departure_list(monkeypatch):
     item = plan("explicit_notice_details")
     install(monkeypatch, [item])
     application = ask(app(), item["question"])
@@ -617,9 +705,86 @@ def test_cards_are_primary_without_an_automatic_duplicate_narrative(monkeypatch)
     assert not application.tabs and len(cards(board)) == 1
     assert not board.expander
     assert application.session_state["chat_messages"][-1]["content"] == item["steps"][-1]["answer"]
-    assert "Broader notice details" not in text(board)
+    assert "Broader notice details" in text(board)
+    assert "Disruption information" in text(board) and "Confirmed departures" in text(board)
     assert text(board).count("11:02 am · Est.") == 1
     assert text(board).count("Est. = real-time estimate") == 1
+
+
+def test_on_request_notices_reach_visible_explanation_without_projecting_every_raw_notice(monkeypatch):
+    item = plan("explicit_notice_details")
+    fake, executions = install(monkeypatch, [item])
+    application = ask(app(), item["question"])
+    board = details(application)
+    collector = executions[0]["collector"]
+    assert collector.response_intent == "journey_disruptions" and collector.has_departure_cards
+    assert not collector.snapshot.notices  # The source main selection is intentionally empty.
+    assert "Southern Cross has no step-free access" in text(board)
+    assert "effect on this journey is unconfirmed" in text(board)
+    outputs = [item for item in executions[0]["client"].requests[-1]["input"]
+               if isinstance(item, dict) and item.get("type") == "function_call_output"]
+    assert len(json.loads(outputs[-1]["output"])["board"]["passenger_notice_selection"]["on_request"]) == 2
+    assert text(board).count("11:02 am") == 1 and text(board).count("Scheduled 11:01 am") == 1
+    assert text(board).count("Confirmed to stop at Blackburn") == 1
+    assert "write only the requested disruption explanation" in executions[0]["client"].requests[-1]["instructions"]
+    assert "Keep affected stations and platforms when needed to explain a notice" in executions[0]["client"].requests[-1]["instructions"]
+    assert len(executions[0]["client"].requests) == 4 and sum(executions[0]["transport"].match_counts) == 4
+    application.run()
+    fake.assert_called_once()
+
+
+def test_no_notice_details_explanation_does_not_suggest_an_all_clear(monkeypatch):
+    item = plan("journey_disruption_question")
+    install(monkeypatch, [item])
+    application = ask(app(), item["question"])
+    board = details(application)
+    assert "No applicable disruption notice details were returned in this lookup" in text(board)
+    assert "not an all-clear" in text(board) and "Actual journey impact is unknown" in text(board)
+    assert len(cards(board)) == 1 and text(board).count("11:02 am") == 1
+    assert "response_intent" not in text(board) and "max_pattern_requests" not in text(board)
+
+
+def test_estimated_delay_request_alone_keeps_the_ordinary_compact_card_path(monkeypatch):
+    item = plan("ordinary_departure_board")
+    item["question"] = "Next two trains from Richmond, including any estimated delays?"
+    install(monkeypatch, [item])
+    application = ask(app(), item["question"])
+    message = application.session_state["chat_messages"][-1]
+    assert message["response_intent"] == "departures"
+    assert len(cards(details(application))) == 2
+    assert "Disruption information" not in text(details(application))
+    assert item["steps"][-1]["answer"] not in text(details(application))
+
+
+def test_disruption_intent_is_saved_per_message_and_does_not_leak_into_later_ordinary_boards(monkeypatch):
+    first, second = plan("explicit_notice_details"), plan("ordinary_departure_board")
+    fake, _ = install(monkeypatch, [first, second])
+    application, independent = app(), app()
+    ask(application, first["question"])
+    original = deepcopy(application.session_state["chat_messages"][-1])
+    ask(application, second["question"])
+    messages = application.session_state["chat_messages"]
+    assert messages[1] == original and messages[3]["response_intent"] == "departures"
+    assert "Disruption information" in [item.value for item in details(application).subheader]
+    assert "Disruption information" not in [item.value for item in details(application, 3).subheader]
+    assert second["steps"][-1]["answer"] not in text(details(application, 3))
+    assert not independent.session_state["chat_messages"]
+    application.button(key="new_conversation").click().run()
+    assert not application.session_state["chat_messages"]
+    assert application.session_state["conversation_state"].pending_clarification is None
+    assert fake.call_count == 2
+
+
+def test_collector_reset_clears_response_intent_and_never_publishes_stale_cards():
+    collector = PresentationCollector()
+    execute(plan("explicit_notice_details"), presentation=collector)
+    assert collector.response_intent == "journey_disruptions" and collector.has_departure_cards
+    collector.reset()
+    assert collector.response_intent == "departures" and not collector.has_departure_cards
+    execute(plan("ordinary_departure_board"), presentation=collector)
+    assert collector.response_intent == "departures" and collector.has_departure_cards
+    collector.discard()
+    assert not collector.has_departure_cards and collector.snapshot is None
 
 
 def test_mixed_tool_context_falls_back_to_visible_full_answer_and_keeps_snapshot_warnings(monkeypatch):
@@ -688,6 +853,7 @@ def test_missing_estimate_never_displays_a_stale_numeric_delay(monkeypatch):
 
 def test_additional_context_flag_does_not_change_collector_publication_lifecycle():
     collector = PresentationCollector()
+    assert not collector.has_departure_context
     collector.record_tool("get_line_disruptions", {"line_name": "Belgrave"}, {"ok": True}, object())
     assert collector.has_additional_results and collector.snapshot is None
     collector.reset()

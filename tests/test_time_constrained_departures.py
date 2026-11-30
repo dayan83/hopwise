@@ -132,7 +132,8 @@ def test_followups_retain_stations_and_window_change_count_and_retrieve_fresh_da
     assert fresh.snapshot.services[0].platform_number == "7" and old.snapshot.services[0].platform_number == "1"
     assert departures_trace(trace)["arguments"]["limit"] == 2
     assert second.match_counts[2] == third.match_counts[2] == 1
-    assert sum(second.match_counts) == sum(third.match_counts) == 5
+    assert sum(second.match_counts) == 6  # Default three, without an explicit preference.
+    assert sum(third.match_counts) == 5  # The subsequent explicit count is two.
     assert first.miss_count == second.miss_count == third.miss_count == 0
 
 
@@ -315,7 +316,7 @@ def test_empty_or_failed_followup_preserves_time_intent_but_never_reuses_a_succe
 def test_missing_departure_times_remain_unknown_with_a_visible_board_qualification():
     transport = fixture(ordinary_limit=2, modify=lambda case: case["time_overrides"].update(
         {"0": {"scheduled": None, "estimated": None}}))
-    _, _, collector, trace = turn("Bayswater after 8pm today", transport, ordinary=True)
+    _, _, collector, trace = turn("Next two trains from Bayswater after 8pm today", transport, ordinary=True)
     assert [row.run_ref for row in collector.snapshot.services] == ["bench-3", "bench-5"]
     assert "unavailable departure times" in collector.snapshot.passenger_search_description
     assert departures_trace(trace)["result"]["time_filter_metadata"]["unverifiable_times"] == 1

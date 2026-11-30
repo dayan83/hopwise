@@ -13,7 +13,7 @@ from evals.destination_execution import execution_spec
 
 
 EMPTY_STATE = {"station_name": None, "departure_limit": None}
-CHECKS_VERSION = 10
+CHECKS_VERSION = 11
 DATASET_PATH = Path(__file__).resolve().parent / "multiturn_dataset.json"
 
 

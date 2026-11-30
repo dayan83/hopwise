@@ -84,11 +84,11 @@ def test_all_five_create_distinct_states_and_reset_within_only_its_scenario(tmp_
     assert len({item["session_id"] for item in results}) == 5
     assert all(item["initial_state"] == {"station_name": None, "departure_limit": None} for item in results)
     assert states[0].preferences() == {"station_name": "Richmond", "departure_limit": 2}
-    assert states[1].preferences() == {"station_name": "Flinders Street", "departure_limit": 5}
+    assert states[1].preferences() == {"station_name": "Flinders Street", "departure_limit": None}
     assert states[4].preferences() == {"station_name": None, "departure_limit": None}
     reset = results[4]["turns"][1]
     assert reset["reset_applied"] is True
-    assert reset["state_before_reset"] == {"station_name": "Richmond", "departure_limit": 5}
+    assert reset["state_before_reset"] == {"station_name": "Richmond", "departure_limit": None}
     assert reset["state_before"] == reset["state_after"] == {"station_name": None, "departure_limit": None}
     assert reset["requested_tool_calls"] == reset["execution_trace"]["tool_calls"] == []
 
@@ -144,13 +144,12 @@ def test_zero_call_turn_rejects_an_unexpected_fixture_lookup(tmp_path):
     assert score_scenario(SCENARIOS[2], result)["passed"] is False
 
 
-def test_fixture_miss_is_recorded_without_live_fallback_and_other_scenarios_continue(tmp_path):
+def test_fixture_miss_is_recorded_without_live_fallback_and_other_scenarios_continue(tmp_path, force_fixture_miss):
+    force_fixture_miss("richmond_followup_two")
     scripts = json.loads(multiturn.SCRIPTS_PATH.read_text(encoding="utf-8"))["scenarios"]
 
     def factory(scenario, turn):
         replies = deepcopy(scripts[scenario][turn])
-        if scenario == "retain_station_context" and turn == "2":
-            replies[1]["arguments"]["limit"] = 5
         return multiturn.ScriptedClient(replies)
 
     summary = multiturn.run_suite(client_factory=factory, results_dir=tmp_path)

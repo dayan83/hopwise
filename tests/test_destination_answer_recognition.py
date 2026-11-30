@@ -125,6 +125,7 @@ def test_multiple_services_keep_their_own_times_and_platforms(mutation):
 
 
 @pytest.mark.parametrize("caveat", [
+    "Other services may be available.",
     "The search was partial: one candidate's stopping pattern could not be verified, so an earlier train may also stop at Blackburn.",
     "An earlier train may also serve Blackburn because one candidate's stopping pattern could not be verified.",
     "One candidate was unverified. I cannot guarantee this is the globally next matching train.",
@@ -141,6 +142,9 @@ def test_equivalent_material_uncertainty_is_recognized_in_either_clause_order(ca
 
 
 @pytest.mark.parametrize("caveat", ["", "The search was partial.", "Times may change; check before travelling.",
+    "Do not say other services may be available.",
+    "It is false that other services may be available.",
+    "No other services may be available.",
     "An earlier candidate is unverified. Timing may change.",
     "One candidate is unverified. I cannot guarantee on-time operation for the next train.",
     "The real-time estimate is unavailable, so an earlier train may also stop at Blackburn.",
@@ -168,8 +172,10 @@ def test_missing_or_generic_disclaimers_do_not_pass_material_uncertainty_checks(
     "The unverified services are confirmed matches.",
     "This is not exhaustive. All candidates have been verified.",
 ])
-def test_explicit_contradictions_fail_even_with_an_otherwise_valid_caveat(claim):
-    assert check_answer(SPECS[PARTIAL_KEY], ANSWERS[PARTIAL_KEY] + " " + claim)["status"] == "factual_mismatch"
+@pytest.mark.parametrize("caveat", ["legacy", "compact"])
+def test_explicit_contradictions_fail_even_with_an_otherwise_valid_caveat(claim, caveat):
+    answer = ANSWERS[PARTIAL_KEY] if caveat == "legacy" else PARTIAL_BODY + "\n\nOther services may be available."
+    assert check_answer(SPECS[PARTIAL_KEY], answer + " " + claim)["status"] == "factual_mismatch"
 
 
 def test_unknown_candidate_cannot_be_added_as_an_extra_confirmed_service():

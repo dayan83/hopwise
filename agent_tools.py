@@ -19,7 +19,7 @@ from departure_notices import select_departure_notices
 from departure_time import DepartureWindow, TimeClarification
 from departure_continuation import ContinuationCursor, continuation_description
 from departure_presentation import (departure_time_description, passenger_delay_description,
-                                   passenger_search_description, service_description)
+                                   passenger_search_description, service_description, search_presentation)
 import ptv
 from models import Departure, DepartureBoard, Disruption
 from station_names import station_name_key
@@ -84,6 +84,7 @@ class ToolContext:
     clarification_requirements: dict[str, str] = field(default_factory=dict)
     clarification_stops: dict[str, int] = field(default_factory=dict)
     clarification_destination_required: bool = False
+    result_limit: int | None = None
 
     def now(self):
         return self.clock() if self.clock is not None else datetime.now(timezone.utc)
@@ -187,6 +188,11 @@ def _get_departures(arguments: DeparturesArguments, context: ToolContext) -> dic
             output["passenger_search_description"] = (
                 "Some returned services have unavailable departure times and could not be checked against the requested window.")
     _add_continuation(output, context, arguments.limit)
+    output["search_presentation"] = search_presentation(
+        returned_count=len(board.departures), requested_count=arguments.limit,
+        missing_times=board.time_filter_unknowns + sum(
+            row.departure.scheduled_departure_utc is None and row.departure.estimated_departure_utc is None
+            for row in board.departures), continuation=context.continuation is not None).model_dump(mode="json")
     return output
 
 
@@ -244,6 +250,13 @@ def _get_departures_to_destination(arguments: DestinationDeparturesArguments, co
         returned_count=len(result.matches), requested_count=arguments.limit,
         ordering=result.diagnostics.ordering, source_coverage=result.metadata.source_coverage)
     _add_continuation(output, context, arguments.limit)
+    output["search_presentation"] = search_presentation(
+        returned_count=len(result.matches), requested_count=arguments.limit,
+        metadata=output["search_metadata"], ordering=(result.diagnostics.ordering.model_dump(mode="json")
+            if result.diagnostics.ordering is not None else None),
+        unknown_reasons=result.diagnostics.unknown_by_reason,
+        missing_times=result.diagnostics.ordering.untimed if result.diagnostics.ordering is not None else 0,
+        continuation=context.continuation is not None, partial=result.status == "partial").model_dump(mode="json")
     return output
 
 
@@ -264,7 +277,7 @@ _TOOLS = MappingProxyType({
     "search_stations": (SearchStationsArguments, _search_stations,
         "Find Melbourne metropolitan train stations by name. Use the returned names, suburbs and stop IDs to select a station."),
     "get_departures_with_disruptions": (DeparturesArguments, _get_departures,
-        "Get upcoming trains and ID-associated disruption notices for a stop returned by search_stations. Use limit=5 unless another count is requested."),
+        "Get upcoming trains and ID-associated disruption notices for a stop returned by search_stations. Use limit=3 unless another count is requested."),
     "get_departures_to_destination": (DestinationDeparturesArguments, _get_departures_to_destination,
         "Get confirmed upcoming services from an unambiguously searched origin to an unambiguously searched destination. Use limit=3 unless another count is requested. Searches and API work are bounded; unknown services are not non-matches."),
     "get_line_disruptions": (LineDisruptionsArguments, _get_line_disruptions,
@@ -335,8 +348,13 @@ def execute_tool(name: str, arguments_json: str, context: ToolContext, *,
     rejected = _clarification_error(name, arguments, context)
     if rejected is not None:
         return finish(rejected, arguments)
-    if name in {"get_departures_with_disruptions", "get_departures_to_destination"} and context.additional_count is not None:
-        arguments = arguments.model_copy(update={"limit": context.additional_count})
+    if name in {"get_departures_with_disruptions", "get_departures_to_destination"}:
+        count = context.additional_count if context.additional_count is not None else context.result_limit
+        if count is not None:
+            try:
+                arguments = arguments_model.model_validate({**arguments.model_dump(), "limit": count})
+            except ValidationError:
+                return finish(_error("invalid_arguments", "Departure counts must be integers from 1 to 10."))
     try:
         result = handler(arguments, context)
     except TimeClarification:

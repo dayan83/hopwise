@@ -181,14 +181,26 @@ Follow with **"What about just the next two?"** or **"And from Flinders Street
 instead?"** without repeating the original question. **New chat** clears
 chat and conversation preferences without submitting another question.
 
+Without an explicit count preference, departure questions show up to **three**
+services. Explicit requests such as "five trains" remain supported (up to ten).
+"Show me two more" retrieves two additional services using fresh data; "show me
+five trains" makes a fresh five-service lookup. An implicit default is not saved
+as a count preference, and New chat clears explicit preferences.
+
 Departure snapshots render directly as compact cards in one response area.
 Time and platform share a row; `Est.` marks an actual estimate, with the schedule
 retained below. Compact delay badges use Hopwise display thresholds and text/icons
 alongside colour. The compact header shows the displayed count and original check date/time:
 older messages remain snapshots, not automatically refreshed boards. Important
-notices, destination confirmation and uncertainty stay visible. The estimate and
+notices and destination confirmation stay visible. Routine search uncertainty
+uses one quiet **Other services may be available.** caption; important disruption,
+accessibility and unavailable-information warnings stay prominent. Detailed
+coverage diagnostics remain internal. The estimate and
 snapshot-freshness explanations sit below the cards. Original narrative answers
 remain stored unchanged without an automatic duplicate expander.
+Journey-disruption questions instead show a visible **Disruption information**
+explanation above the cards, including after a station clarification. The model
+is asked to explain notices and uncertainty without repeating the train list.
 Clarifications, errors, empty boards and mixed answers requiring other tool context
 retain conversational rendering. See the [passenger-view policy](docs/passenger_ui.md).
 The header and browser favicon use local owner-supplied assets from `assets/`.

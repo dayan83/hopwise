@@ -33,7 +33,7 @@
         "method": "GET",
         "path": "/v3/departures/route_type/0/stop/1101",
         "query": {
-          "max_results": "5",
+          "max_results": "3",
           "expand": [
             "5",
             "2",

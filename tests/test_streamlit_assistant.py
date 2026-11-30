@@ -300,7 +300,7 @@ def test_chat_still_reaches_existing_station_and_departure_services_with_fixed_h
     transport.assert_all_used()
     assert transport.match_counts == (1, 1) and transport.miss_count == 0
     services[0].assert_called_once_with("Richmond", transport.config, transport=transport)
-    services[1].assert_called_once_with(1101, max_results=5, config=transport.config, transport=transport)
+    services[1].assert_called_once_with(1101, max_results=3, config=transport.config, transport=transport)
     assert application.session_state["conversation_state"].station_name == "Richmond"
     assert application.session_state["chat_messages"][-1]["content"] == ANSWER
     application.run()

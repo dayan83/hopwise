@@ -92,7 +92,13 @@ def test_collector_does_not_change_answer_requests_tool_content_or_http_calls(ca
     presentation = PresentationCollector()
     collected, client, transport = invoke(case_id, presentation=presentation)
     assert type(collected) is str and collected == baseline == SCRIPTS["answers"][case_id]
-    assert client.requests == before_client.requests
+    expected_requests = deepcopy(before_client.requests)
+    if case_id in {"explicit_notice_details", "journey_disruption_question"}:
+        # Only UI-covered disruption answers add a narrative-only instruction.
+        assert client.requests[-1]["instructions"].startswith(expected_requests[-1]["instructions"])
+        assert "write only the requested disruption explanation" in client.requests[-1]["instructions"]
+        expected_requests[-1]["instructions"] = client.requests[-1]["instructions"]
+    assert client.requests == expected_requests
     assert transport.match_counts == before_http.match_counts and transport.miss_count == 0
     transport.assert_all_used()
     snapshot = presentation.snapshot
@@ -513,7 +519,7 @@ def test_multi_turn_follow_up_uses_new_service_data_and_keeps_old_snapshot_immut
         fixture.assert_all_used()
         snapshots.append(presentation.snapshot)
     assert state.station_name == "Richmond" and state.departure_limit == 2
-    assert snapshots[0].requested_count == 5 and snapshots[1].requested_count == 2
+    assert snapshots[0].requested_count == 3 and snapshots[1].requested_count == 2
     assert len(snapshots[0].services) == 3 and len(snapshots[1].services) == 2
     assert {row.run_ref for row in snapshots[0].services}.isdisjoint(row.run_ref for row in snapshots[1].services)
     assert snapshots[0].retrieved_at_utc < snapshots[1].retrieved_at_utc

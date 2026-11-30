@@ -97,7 +97,7 @@ def test_complete_loop_preserves_output_items_and_call_ids(search, monkeypatch):
         assert "only from tool results" in request["instructions"]
     assert services.mock_calls == [
         call.search("Richmond", None, transport=None),
-        call.departures(4321, max_results=5, config=None, transport=None),
+        call.departures(4321, max_results=3, config=None, transport=None),
     ]
     assert [item["name"] for item in client.tool_calls] == [
         "search_stations", "get_departures_with_disruptions"]
@@ -295,7 +295,7 @@ def test_tool_api_failure_is_returned_as_unavailable(search, monkeypatch, stage)
     if stage == "search":
         fetch.assert_not_called()
     else:
-        fetch.assert_called_once_with(1, max_results=5, config=None, transport=None)
+        fetch.assert_called_once_with(1, max_results=3, config=None, transport=None)
 
 
 @pytest.mark.parametrize("invalid_limit", [0, 11, "5"])
@@ -317,7 +317,7 @@ def test_invalid_departure_arguments_can_be_corrected_without_calling_ptv_early(
     assert json.loads(corrected_output["output"])["ok"] is True
     assert len(client.requests) == 4
     search.assert_called_once()
-    fetch.assert_called_once_with(1, max_results=5, config=None, transport=None)
+    fetch.assert_called_once_with(1, max_results=3, config=None, transport=None)
 
 
 def test_final_response_without_a_tool_does_not_execute_ptv(search, monkeypatch):

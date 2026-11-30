@@ -27,8 +27,19 @@ name outside this small list may still need spaces unless PTV itself returns it.
 A validated, nonempty single departure snapshot renders cards directly. There
 are no Answer/Train details tabs or automatic **Additional context** expander.
 The original answer remains stored unchanged for compatibility, but is not
-rendered alongside a covered board. No Markdown is parsed, rewritten or examined
+rendered alongside an ordinary covered board. No Markdown is parsed, rewritten or examined
 to decide which individual facts to repeat. There is one visible service list.
+
+20H.2 adds per-message `response_intent` metadata from the current question or
+pending clarification. For journey-disruption questions with a nonempty single
+board, the UI shows the original answer under **Disruption information**, then
+**Confirmed departures** (or **Departures** for an ordinary board) and the existing
+cards. The agent receives a narrative-only presentation instruction after usable
+cards are staged: explain source-supported notices and unknown impact without
+repeating departure times/platforms or a second service list. CLI callers without
+a presentation collector retain their full conversational answers. No Markdown
+is split or rewritten; wording still depends on the model following that instruction.
+Legacy messages without intent metadata retain their previous rendering.
 
 Clarifications, disruption-only questions, errors, invalid/missing snapshots and
 zero-confirmed-service answers retain conversational rendering. Empty snapshots
@@ -39,8 +50,8 @@ information. `PresentationCollector.has_additional_results` is an additive UI
 coverage flag; projection, publication and the string-return agent API are unchanged.
 
 Existing main-notice selection is unchanged. Serious uncertain and relevant
-warnings, unresolved IDs, earlier/tied/later uncertainty and source limitations
-remain visible without expansion. Original timestamps and service order are never
+warnings and unresolved IDs remain visible without expansion. Routine search
+uncertainty uses the concise caption described below. Original timestamps and service order are never
 refreshed or recalculated during rendering. Diagnostics and session reset remain
 independent.
 
@@ -48,16 +59,30 @@ independent.
 
 The heading identifies the journey or ordinary departure station. One metadata
 line follows: `1 confirmed train · Checked 28 Nov 2026, 5:37 pm`, or a neutral
-`5 departures shown` count for an ordinary board. The original Melbourne check
+`3 departures shown` count for an ordinary board. The original Melbourne check
 date and year are always retained, including in historical messages. There is
 no rendering clock. The shared time helper distinguishes repeated DST hours
 when necessary; ordinary metadata omits timezone prose.
 
-The snapshot's existing search description is shown exactly once in a native
-warning block above the cards. Its distinctions between earlier, same-time,
-later, untimed and limited-source evidence are preserved verbatim. The snapshot
-has no separate structured ordering counters that would support shortening this
-wording safely; the UI does not recover them by parsing passenger prose.
+The tool adapter derives a frozen `search_presentation` summary from structured
+search metadata, ordering evidence and reason counts. Routine coverage uncertainty
+appears once as **Other services may be available.**, using a native caption rather
+than a yellow warning. Confirmed trains and the accurate displayed count remain
+prominent. Fulfilled, resolved results do not get a routine caption merely because
+later candidates were intentionally unchecked; they still make no claim of global
+completeness. Ordinary boards use neutral departure counts.
+
+Unavailable train information, missing departure times and an inconclusive lookup
+with zero confirmed trains retain prominent, nontechnical information warnings.
+Provider errors remain errors, and serious disruption/accessibility warnings are
+unchanged. Missing real-time estimates retain their existing scheduled-only labels.
+The original detailed `passenger_search_description`, uncertainty metadata and
+trace diagnostics remain intact internally. Legacy snapshots use typed status,
+count and timestamps for a conservative fallback; no warning prose is parsed.
+When a board header accompanies an empty-board or mixed-result narrative, a
+presentation-only instruction tells the model not to repeat the header's caption
+or information warning. Without a usable snapshot, ordinary conversational error
+and uncertainty handling remains intact.
 
 Below the cards, one small footer explains `Est.` only if any service has an
 estimate, and states `Snapshot · Not automatically refreshed.` Scheduled-only
@@ -76,13 +101,16 @@ contextual or route notice into a direct departure association or confirmed impa
 An automatic **Other service notices** expander is deferred. `on_request`
 includes distant access notices and notices with unestablished journey scope;
 it is not a prequalified list of useful passenger context. Existing 20A policy
-reserves those records for an explicit broader-detail request. The snapshot has
-neither a validated request-scope flag nor an approved contextual subset. Copying
+reserves those records for an explicit broader-detail request. Copying
 all retained notices into the UI would reintroduce the clutter 20A excluded.
-No new relevance classifier, text-intent parser or provider request is added.
+The source main selection remains unchanged. The new response-intent path makes
+the requested explanation visible; the model can use relevant `on_request` records
+with their existing caveats, without projecting the entire raw notice list into cards.
+No new relevance classifier or provider request is added. Missing notice details
+must not be described as an all-clear or proof of no journey impact.
 
-A future increment needs explicit request/scope metadata and a validated selected
-contextual subset in the snapshot. The existing full-text path still preserves
+Any future raw-notice expansion needs a validated selected contextual subset in
+the snapshot. The existing full-text path still preserves
 mixed departure/line-disruption tool answers, as well as disruption-only and
 other non-board answers. Original full answers and all source tool records
 remain unchanged; their presence does not authorize displaying every notice.

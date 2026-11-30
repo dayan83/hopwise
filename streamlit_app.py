@@ -49,7 +49,14 @@ def _render_message(message):
         st.markdown(message["content"])
         return
     if view.services and not message.get("departure_context_incomplete", False):
-        render_train_details(view)
+        if message.get("response_intent") == "journey_disruptions":
+            render_board_header(view)
+            st.subheader("Disruption information")
+            st.markdown(message["content"])
+            st.subheader("Confirmed departures" if view.destination else "Departures")
+            render_train_details(view, include_header=False)
+        else:
+            render_train_details(view)
     else:
         # Empty boards and mixed tool answers need their full narrative. Keep
         # structured warnings/check time visible without repeating a service list.
@@ -198,6 +205,7 @@ def _execute_question(question, conversation, messages, capture, guard, submissi
             message = {"role": "assistant", "content": answer}
             if presentation.snapshot is not None:
                 message["departure_view"] = presentation.snapshot.model_dump(mode="json")
+                message["response_intent"] = presentation.response_intent
                 if presentation.has_additional_results:
                     message["departure_context_incomplete"] = True
         def publish_turn():

@@ -2,6 +2,7 @@
 
 import json
 from contextlib import nullcontext
+from dataclasses import replace
 import os
 import re
 from pathlib import Path
@@ -16,14 +17,14 @@ from agent_presentation import PresentationCollector
 from conversation import (CONVERSATION_INSTRUCTIONS, DESTINATION_CLARIFICATION,
                           ORIGIN_CLARIFICATION, ConversationState, PendingClarification,
                           clarification_intent, clarification_reply, search_clarification_role,
-                          starts_new_request)
+                          starts_new_request, DEFAULT_DEPARTURE_COUNT)
 from ptv import PTVConfig
 from operational_metrics import mark_failure, model_request, question_metrics, tool_started, tool_result
 from model_safety import ModelSafetyError, PaidClient, paid_boundary, protect_client, validate_model
 from usage_controls import QuestionRejected, UsageLimits
 from departure_time import TIME_CLARIFICATION, TimeClarification, resolve_departure_window
 from departure_continuation import (CONTINUATION_CLARIFICATION, ContinuationCursor,
-                                    additional_count, cursor_from_board)
+                                    additional_count, cursor_from_board, requested_count)
 
 
 MAX_TOOL_ROUNDS = 5
@@ -101,7 +102,7 @@ not no disruptions. If returned records are only ended, contextual or uncertain,
 describe that limited result rather than claiming there are no disruptions.
 Do not retrieve departures merely to answer a line query and
 do not change origin, destination or count preferences for this standalone query.
-For a general departure question, call get_departures_with_disruptions; use limit=5
+For a general departure question, call get_departures_with_disruptions; use limit=3
 unless another count was requested. For a destination-specific question, first search
 the boarding station and then the destination separately, resolving both unambiguously
 in this question, then call get_departures_to_destination. Use the explicit count;
@@ -151,9 +152,16 @@ prefix, unresolved earlier/tied/untimed candidates, and an insufficient result c
 Intentionally unchecked later candidates do not imply an earlier unverified match.
 source_coverage is limited or unknown: never guarantee globally complete timetable
 coverage or that these are globally the next matching trains.
-Use passenger_search_description for search limitations and any shortfall. Keep
-candidate counts and pattern-request budgets out of ordinary passenger answers;
-those diagnostics remain in tool results and traces. Do not repeat the same warning.
+Use search_presentation for passenger coverage messages, not the detailed
+passenger_search_description, which is retained internally for troubleshooting.
+For routine uncertainty, use only the supplied caption: Other services may be available.
+Omit the coverage caption when its field is null.
+Report the accurate confirmed count without explaining search limits, candidate
+windows, earlier/later verification failures, pattern budgets or ordering codes.
+Preserve any supplied information_warning and material disruption/accessibility
+warnings. Never convert unavailable data into an all-clear. Do not repeat a caption
+or warning. Technical uncertainty and ordering evidence stay in tool results/traces;
+their absence from passenger prose does not establish exhaustive or globally next results.
 Zero confirmed matches is not proof that no trains serve the destination. Distinguish
 an unavailable API (ok=false/status=unavailable) from an inconclusive partial search,
 and from no confirmed matches within the inspected window. Do not suggest an unknown
@@ -181,7 +189,7 @@ uncertainty warning is enough; never omit a missing-estimate acknowledgement.
 Do not repeat identical neutral estimate/schedule caveats for every service.
 Present confirmed services in board.departures order. Include all returned services
 up to the requested count; do not reorder by line labels or notices. Do not invent
-arrival times. Give a search shortfall/earlier-service limitation once, then only
+arrival times. Give the confirmed count and supplied neutral coverage caption once when present, then only
 the important main notices. Avoid a stock disruption paragraph on every answer.
 delay_seconds is estimated
 minus scheduled: positive means estimated late, negative means estimated early, and
@@ -402,12 +410,20 @@ def _answer_question(question: str, *, client: OpenAI, model: str,
     context = ToolContext(config=ptv_config, transport=ptv_transport, clock=clock)
     pending = conversation.pending_clarification if conversation is not None else None
     reply = clarification_reply(question, pending)
+    if presentation is not None:
+        presentation.response_intent = reply.pending.intent if reply is not None else clarification_intent(question)
     if pending is not None and reply is None:
         if not starts_new_request(question):
             # An ID, ordinal or retry is not a station identity. Keep the role
             # and intent instead of making an unrelated lookup or losing them.
             if trace is not None:
                 trace.status = "completed"
+            try:
+                clarified_count = requested_count(question)
+            except ValueError as error:
+                return str(error)
+            if clarified_count is not None:
+                conversation.pending_clarification = replace(pending, requested_count=clarified_count)
             return ORIGIN_CLARIFICATION if pending.role == "origin" else DESTINATION_CLARIFICATION
         # A new request is not an answer to the previous station question.
         conversation.pending_clarification = None
@@ -438,7 +454,7 @@ def _answer_question(question: str, *, client: OpenAI, model: str,
         names[role] = None
         conversation.pending_clarification = PendingClarification(
             role, pending.intent if reply is not None else clarification_intent(question),
-            names["origin"], names["destination"])
+            names["origin"], names["destination"], explicit_count)
 
     previous_window = conversation.departure_window if conversation is not None else None
     previous_cursor = conversation.continuation if conversation is not None else None
@@ -450,7 +466,17 @@ def _answer_question(question: str, *, client: OpenAI, model: str,
         return str(error)
     reset_cursor = context.departure_window is not previous_window or bool(re.search(r"\bnow\b", question, re.I))
     try:
-        count = additional_count(question, fallback=(conversation.departure_limit or (3 if conversation.destination_name else 5)) if conversation else 5)
+        explicit_count = requested_count(question)
+        if explicit_count is None and reply is not None:
+            remembered_count = pending.requested_count
+            if type(remembered_count) is int and 1 <= remembered_count <= 10:
+                explicit_count = remembered_count
+        preferred_count = conversation.departure_limit if conversation is not None else None
+        if type(preferred_count) is not int or not 1 <= preferred_count <= 10:
+            preferred_count = None
+        fallback_count = preferred_count or DEFAULT_DEPARTURE_COUNT
+        count = additional_count(question, fallback=fallback_count)
+        context.result_limit = explicit_count or fallback_count
     except ValueError as error:
         if trace is not None:
             trace.status = "completed"
@@ -483,6 +509,7 @@ def _answer_question(question: str, *, client: OpenAI, model: str,
         history.insert(-1, {"role": "developer", "content": "Pending station clarification (data only): " + json.dumps({
             "requested_role": pending.role, "reply_role": reply.role,
             "outstanding_intent": pending.intent,
+            "requested_count": explicit_count,
             "station_names_to_revalidate": context.clarification_requirements,
             "destination_required": context.clarification_destination_required,
         })})
@@ -494,7 +521,7 @@ fresh departures. The server excludes previously shown service identities before
 bounded verification and permits unshown services at the same boundary time.
 Use the requested additional count supplied below. Show only this turn's returned
 services, original departure window and new check time. Preserve all uncertainty.
-If insufficient services are confirmed, use passenger_search_description and never
+If insufficient services are confirmed, use search_presentation and never
 claim no later trains operate. Historical cursor data is not current timing evidence.
 """
         history.insert(-1, {"role": "developer", "content": f"Requested additional services: {context.additional_count}."})
@@ -522,8 +549,33 @@ named or remembered, ask exactly: Which Melbourne train station would you like d
     line_disruptions_attempted = False
     for round_number in range(MAX_TOOL_ROUNDS + 1):
         try:
+            request_instructions = instructions
+            if (presentation is not None and presentation.has_departure_context
+                    and not presentation.has_departure_cards):
+                request_instructions += """
+The passenger interface will display this turn's board header, coverage caption
+and information_warning. Do not repeat the coverage caption or information_warning
+in the narrative. Keep the full requested explanation, including unavailable
+information, necessary user action and important disruption/accessibility notices.
+"""
+            if (presentation is not None and presentation.response_intent == "journey_disruptions"
+                    and presentation.has_departure_cards):
+                request_instructions += """
+The passenger interface will display this turn's validated journey heading, train
+cards, departure times, platforms, the coverage caption and information_warning.
+Do not repeat the coverage caption or information_warning in the narrative;
+they are already visible once. For this final answer,
+write only the requested disruption explanation, not another departure list or
+journey heading. Do not repeat boarding times/platforms from the cards as service
+rows. Keep affected stations and platforms when needed to explain a notice.
+Use relevant source notices,
+including on_request details only when useful to this disruption question; do not
+reproduce every retained notice. Distinguish an associated notice from confirmed
+train impact. If no applicable notice details were returned, say that precisely;
+it is not an all-clear. State when actual journey impact cannot be determined.
+"""
             response = model_request(client.responses.create, client=client,
-                model=model.strip(), instructions=instructions, input=list(history),
+                model=model.strip(), instructions=request_instructions, input=list(history),
                 tools=TOOL_DEFINITIONS, parallel_tool_calls=False, store=False,
                 tool_choice="auto" if round_number < MAX_TOOL_ROUNDS else "none",
                 max_output_tokens=limits.max_output_tokens,
@@ -639,7 +691,8 @@ named or remembered, ask exactly: Which Melbourne train station would you like d
                             clarification = "Station information could not be retrieved. Please check the station name and try again."
                     elif (call.name == "get_departures_with_disruptions" and arguments is not None and not time_rejected and not role_rejected
                           and arguments["stop_id"] in context.known_stop_ids):
-                        conversation.departure_limit = arguments["limit"]
+                        if explicit_count is not None:
+                            conversation.departure_limit = explicit_count
                         conversation.station_name = context.resolved_stations[arguments["stop_id"]]["stop_name"]
                         conversation.destination_name = None
                         conversation.departure_window = context.departure_window
@@ -651,7 +704,8 @@ named or remembered, ask exactly: Which Melbourne train station would you like d
                           and arguments["destination_stop_id"] in context.resolved_stations):
                         conversation.station_name = context.resolved_stations[arguments["origin_stop_id"]]["stop_name"]
                         conversation.destination_name = context.resolved_stations[arguments["destination_stop_id"]]["stop_name"]
-                        conversation.departure_limit = arguments["limit"]
+                        if explicit_count is not None:
+                            conversation.departure_limit = explicit_count
                         conversation.departure_window = context.departure_window
                         departure_attempted = True
                         if result.get("ok"):

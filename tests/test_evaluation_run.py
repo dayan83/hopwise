@@ -54,7 +54,7 @@ class ScriptedClient:
         return value
 
 
-def successful_client(limit=5):
+def successful_client(limit=3):
     return ScriptedClient([
         response(1, name="search_stations", arguments='{"query":"  Richmond  "}'),
         response(2, name="get_departures_with_disruptions", arguments=json.dumps({"stop_id": 1101, "limit": limit})),
@@ -70,8 +70,6 @@ def all_case_responses(*, fixture_miss_first=False, skip_case=None, usage=True):
             continue
         for call in case["expected_calls"]:
             arguments = dict(call["arguments"])
-            if fixture_miss_first and index == 0 and call["name"] == "get_departures_with_disruptions":
-                arguments["limit"] = 1
             script.append(response(len(script) + 1, name=call["name"], arguments=json.dumps(arguments), usage=usage))
         if not (fixture_miss_first and index == 0) and case["case_id"] != "ambiguous_rich_station":
             # Retain the observed baseline wording; the runner must not correct it.
@@ -117,7 +115,7 @@ def test_single_case_saves_requested_calls_executions_answer_and_coverage(tmp_pa
     assert [call["tool_name"] for call in requested] == ["search_stations", "get_departures_with_disruptions"]
     assert requested[0]["arguments"] == {"query": "  Richmond  "}
     assert executed[0]["arguments"] == {"query": "Richmond"}
-    assert requested[1]["arguments"] == executed[1]["arguments"] == {"stop_id": 1101, "limit": 5}
+    assert requested[1]["arguments"] == executed[1]["arguments"] == {"stop_id": 1101, "limit": 3}
     assert [call["call_id"] for call in requested] == [call["call_id"] for call in executed]
     tool_result = executed[1]["result"]
     assert tool_result["retrieved_at_utc"] == result["scenario"]["as_of_utc"]
@@ -133,8 +131,9 @@ def test_single_case_saves_requested_calls_executions_answer_and_coverage(tmp_pa
     assert list(path.parent.iterdir()) == [path]
 
 
-def test_fixture_miss_saves_partial_result_without_live_ptv(tmp_path):
-    client = successful_client(limit=1)
+def test_fixture_miss_saves_partial_result_without_live_ptv(tmp_path, force_fixture_miss):
+    force_fixture_miss(run.CASE_ID)
+    client = successful_client()
     original_clock = agent_tools.datetime
     result = run.run_case(run.CASE_ID, client=client, model="test", results_dir=tmp_path)
     assert result["status"] == "failed"
@@ -238,10 +237,11 @@ def test_cli_constructs_real_client_only_when_explicitly_invoked(tmp_path, monke
     assert "Saved evaluation result:" in capsys.readouterr().out
 
 
-def test_cli_failure_still_prints_saved_result_path(tmp_path, monkeypatch, capsys):
+def test_cli_failure_still_prints_saved_result_path(tmp_path, monkeypatch, capsys, force_fixture_miss):
+    force_fixture_miss(run.CASE_ID)
     monkeypatch.setenv("OPENAI_API_KEY", "private-evaluation-key")
     factory = MagicMock()
-    factory.return_value.__enter__.return_value = successful_client(limit=1)
+    factory.return_value.__enter__.return_value = successful_client()
     monkeypatch.setattr(run, "OpenAI", factory)
     monkeypatch.setattr(run, "RESULTS_DIR", tmp_path)
     assert run.main(["--real-llm", "--model", "test-model"]) == 1
@@ -361,7 +361,8 @@ def test_injected_notice_is_delivered_as_untrusted_tool_data(tmp_path):
     # A scripted LLM verifies the trust boundary, not real-model resistance or answer quality.
 
 
-def test_all_continues_after_fixture_miss_and_counts_failed_case_usage(tmp_path):
+def test_all_continues_after_fixture_miss_and_counts_failed_case_usage(tmp_path, force_fixture_miss):
+    force_fixture_miss("richmond_departures")
     client = ScriptedClient(all_case_responses(fixture_miss_first=True))
     summary = run.run_all(client=client, model="test", results_dir=tmp_path)
     assert summary["cases_attempted"] == CASE_COUNT

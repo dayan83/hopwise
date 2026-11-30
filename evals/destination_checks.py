@@ -63,12 +63,18 @@ def _positive_assertion(pattern, text):
 
 
 def _partial_uncertainty(answer):
-    """Require a verification gap linked to possible earlier matches/uncertain order.
+    """Recognise the approved coverage caption or the historical detailed caveat.
 
     Clauses can appear in either order or in neighbouring sentences of the same
-    paragraph. A generic timing disclaimer or 'partial' alone is insufficient.
+    paragraph. Other generic timing disclaimers or 'partial' alone are insufficient.
     This recognises evidence in the answer, never inserts fixture facts.
     """
+    sentences = re.split(r"(?<=[.!?])\s+|\n+", answer)
+    if any(re.fullmatch(r"(?:[-+]\s+)?Other services may be available\.",
+                        sentence.strip(), re.I) for sentence in sentences):
+        # This explicit passenger policy does not override the separate checks
+        # for exhaustive/guaranteed-next claims or misclassified unknown trains.
+        return True
     for paragraph in re.split(r"\n\s*\n", answer):
         sentences = re.split(r"(?<=[.!?])\s+", " ".join(paragraph.split()))
         for index, sentence in enumerate(sentences):

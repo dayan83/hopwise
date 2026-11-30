@@ -8,6 +8,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, m
 from agent_trace import redact_text
 from models import Departure, Disruption, Identifier, StopIdentifier
 from departure_time import DepartureWindow
+from departure_presentation import SearchPresentation
 
 
 class _PresentationModel(BaseModel):
@@ -79,6 +80,7 @@ class DepartureSnapshot(_PresentationModel):
     notices: tuple[PresentedNotice, ...]
     all_clear_supported: Literal[False] = False
     departure_window: DepartureWindow | None = None
+    search_presentation: SearchPresentation | None = None
 
     @model_validator(mode="after")
     def validate_scope(self):
@@ -207,7 +209,9 @@ def _departure_snapshot(name, arguments, result, context, secrets):
             _text(result["passenger_search_description"], secrets) if destination_board else
             _text(result.get("passenger_search_description"), secrets)),
         notices=_notices(board, secrets), departure_window=(
-            DepartureWindow.model_validate(result["departure_window"]) if result.get("departure_window") is not None else None))
+            DepartureWindow.model_validate(result["departure_window"]) if result.get("departure_window") is not None else None),
+        search_presentation=(SearchPresentation.model_validate(result["search_presentation"])
+                             if result.get("search_presentation") is not None else None))
 
 
 class PresentationCollector:
@@ -225,6 +229,17 @@ class PresentationCollector:
     def snapshot(self) -> DepartureSnapshot | None:
         return self._published
 
+    @property
+    def has_departure_context(self) -> bool:
+        """Whether this turn can display a board header, including empty boards."""
+        return not self._blocked and (self._pending if self._active else self._published) is not None
+
+    @property
+    def has_departure_cards(self) -> bool:
+        """Whether this turn can cover train details without suppressing other tool results."""
+        view = self._pending if self._active else self._published
+        return view is not None and bool(view.services) and not self.has_additional_results and not self._blocked
+
     def reset(self):
         self._published = None
         self._pending = None
@@ -232,6 +247,7 @@ class PresentationCollector:
         self._departure_attempts = 0
         self._active = True
         self.has_additional_results = False
+        self.response_intent: Literal["departures", "journey_disruptions"] = "departures"
 
     def discard(self):
         self._published = self._pending = None

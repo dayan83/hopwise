@@ -338,11 +338,11 @@ def test_two_station_ids_from_previous_turn_are_not_reused_in_a_new_question():
 
 def test_general_question_continues_using_existing_departure_tool():
     fixture = data()
-    fixture["responses"][2]["request"]["query"]["max_results"] = "5"
-    calls = [normal_calls()[0], call("get_departures_with_disruptions", {"stop_id": ORIGIN, "limit": 5}, "general"), "General departures."]
+    fixture["responses"][2]["request"]["query"]["max_results"] = "3"
+    calls = [normal_calls()[0], call("get_departures_with_disruptions", {"stop_id": ORIGIN, "limit": 3}, "general"), "General departures."]
     _, recording, transport = run(fixture, calls, question="What are the next trains from Richmond?")
     sent = json.loads(outputs(recording._client)[-1]["output"])
-    assert sent["ok"] is True and len(sent["board"]["departures"]) == 4
+    assert sent["ok"] is True and len(sent["board"]["departures"]) == 3
     assert [item["tool_name"] for item in recording.requested_tool_calls] == ["search_stations", "get_departures_with_disruptions"]
     assert sum(transport.match_counts[4:]) == 0
 
@@ -352,7 +352,10 @@ def test_policy_keeps_destination_specific_grounding_and_existing_passenger_guar
     for text in ("For a general departure question, call get_departures_with_disruptions",
                  "first search the boarding station and then the destination separately",
                  "Zero confirmed matches is not proof that no trains serve the destination",
-                 "Use passenger_search_description for search limitations and any shortfall",
+                 "Use search_presentation for passenger coverage messages",
+                 "For routine uncertainty, use only the supplied caption: Other services may be available.",
+                 "Preserve any supplied information_warning and material disruption/accessibility warnings",
+                 "without explaining search limits, candidate windows, earlier/later verification failures",
                  "passenger_delay_description verbatim", "When conversation preferences are supplied",
                  "association alone is not proof that a train is delayed or cancelled"):
         assert text in policy

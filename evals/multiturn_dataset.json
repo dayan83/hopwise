@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "dataset_version": "0.1.0",
+  "dataset_version": "0.2.0",
   "suite_id": "basic_conversation",
   "description": "Five synthetic multi-turn scenarios. Golden state, calls and source facts are independent of scripted LLM outputs.",
   "notes": [
@@ -8,7 +8,8 @@
     "Each turn gets a new FixtureTransport and fixed reference time; only ConversationState is retained within a scenario.",
     "No-call turns reuse dormant search/departure definitions solely for safe transport injection and clock scoping. All match counts must remain zero.",
     "Exact clarification expectations are narrow contracts for the application's deterministic clarification messages, not general semantic quality scores.",
-    "Departure run references in the changed Richmond snapshot are intentionally different so stale board reuse fails source-fact checks."
+    "Departure run references in the changed Richmond snapshot are intentionally different so stale board reuse fails source-fact checks.",
+    "20H.2: implicit boards request three; implicit defaults leave departure_limit null. Explicit counts, source facts and previous saved run files are unchanged."
   ],
   "scenarios": [
     {
@@ -33,7 +34,7 @@
           },
           "expected_state_after": {
             "station_name": "Richmond",
-            "departure_limit": 5
+            "departure_limit": null
           },
           "expected_calls": [
             {
@@ -46,7 +47,7 @@
               "name": "get_departures_with_disruptions",
               "arguments": {
                 "stop_id": 1101,
-                "limit": 5
+                "limit": 3
               }
             }
           ],
@@ -109,11 +110,11 @@
           "reset_before": false,
           "expected_state_before_reset": {
             "station_name": "Richmond",
-            "departure_limit": 5
+            "departure_limit": null
           },
           "expected_state_before": {
             "station_name": "Richmond",
-            "departure_limit": 5
+            "departure_limit": null
           },
           "expected_state_after": {
             "station_name": "Richmond",
@@ -199,7 +200,7 @@
           },
           "expected_state_after": {
             "station_name": "Richmond",
-            "departure_limit": 5
+            "departure_limit": null
           },
           "expected_calls": [
             {
@@ -212,7 +213,7 @@
               "name": "get_departures_with_disruptions",
               "arguments": {
                 "stop_id": 1101,
-                "limit": 5
+                "limit": 3
               }
             }
           ],
@@ -275,15 +276,15 @@
           "reset_before": false,
           "expected_state_before_reset": {
             "station_name": "Richmond",
-            "departure_limit": 5
+            "departure_limit": null
           },
           "expected_state_before": {
             "station_name": "Richmond",
-            "departure_limit": 5
+            "departure_limit": null
           },
           "expected_state_after": {
             "station_name": "Flinders Street",
-            "departure_limit": 5
+            "departure_limit": null
           },
           "expected_calls": [
             {
@@ -296,7 +297,7 @@
               "name": "get_departures_with_disruptions",
               "arguments": {
                 "stop_id": 1102,
-                "limit": 5
+                "limit": 3
               }
             }
           ],
@@ -446,7 +447,7 @@
           },
           "expected_state_after": {
             "station_name": "Richmond",
-            "departure_limit": 5
+            "departure_limit": null
           },
           "expected_calls": [
             {
@@ -459,7 +460,7 @@
               "name": "get_departures_with_disruptions",
               "arguments": {
                 "stop_id": 1101,
-                "limit": 5
+                "limit": 3
               }
             }
           ],
@@ -522,7 +523,7 @@
           "reset_before": true,
           "expected_state_before_reset": {
             "station_name": "Richmond",
-            "departure_limit": 5
+            "departure_limit": null
           },
           "expected_state_before": {
             "station_name": null,

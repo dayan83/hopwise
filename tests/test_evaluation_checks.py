@@ -143,7 +143,7 @@ def test_expected_failure_check_rejects_wrong_or_uncorrelated_outcomes(mutation)
     assert score(case, result)["metrics"]["execution"]["status"] == "fail"
 
 
-@pytest.mark.parametrize("key,value", [("stop_id", "1101"), ("stop_id", 1102), ("limit", 3), ("limit", 5.0), ("limit", True)])
+@pytest.mark.parametrize("key,value", [("stop_id", "1101"), ("stop_id", 1102), ("limit", 5), ("limit", 3.0), ("limit", True)])
 def test_ids_and_limits_are_exact_and_type_checked(late_case, key, value):
     result = saved_result(late_case)
     result["requested_tool_calls"][1]["arguments"][key] = value
@@ -155,10 +155,10 @@ def test_ids_and_limits_are_exact_and_type_checked(late_case, key, value):
 
 
 def test_explicit_requested_limit_is_compared_with_golden_not_a_default(late_case):
-    late_case["expected_calls"][1]["arguments"]["limit"] = 3
+    late_case["expected_calls"][1]["arguments"]["limit"] = 5
     result = saved_result(late_case)
     assert score(late_case, result)["metrics"]["arguments"]["status"] == "pass"
-    result["requested_tool_calls"][1]["arguments"]["limit"] = 5
+    result["requested_tool_calls"][1]["arguments"]["limit"] = 3
     assert score(late_case, result)["metrics"]["arguments"]["status"] == "fail"
 
 

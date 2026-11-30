@@ -16,7 +16,7 @@
     {
       "request": {
         "method": "GET", "path": "/v3/departures/route_type/0/stop/1103",
-        "query": {"max_results": "5", "expand": ["5", "2", "3"]}
+        "query": {"max_results": "3", "expand": ["5", "2", "3"]}
       },
       "response": {
         "status_code": 200,

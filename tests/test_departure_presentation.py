@@ -4,9 +4,43 @@ import pytest
 
 import departure_service
 from agent_tools import ToolContext, execute_tool
-from departure_presentation import passenger_delay_description
+from departure_presentation import passenger_delay_description, SearchPresentation, search_presentation
 from models import Departure, DepartureBoard, DepartureWithDisruptions
 from ptv import PTVConfig
+
+
+@pytest.mark.parametrize("returned,requested,metadata,ordering,reasons,missing,caption,warning", [
+    (3, 3, {"ordering_confidence": "resolved_within_window", "source_coverage": "unknown"},
+     {"relevant_unknowns": 0}, {}, 0, False, None),
+    # Intentionally unchecked later services do not undo a resolved requested prefix.
+    (3, 3, {"ordering_confidence": "resolved_within_window", "unknown_verifications": 7},
+     {"relevant_unknowns": 0}, {}, 0, False, None),
+    (2, 3, {"ordering_confidence": "insufficient_matches"}, {"relevant_unknowns": 2}, {}, 0, True, None),
+    (3, 3, {"ordering_confidence": "unresolved_within_window"}, {"relevant_unknowns": 1}, {}, 0, True, None),
+    (3, 3, {"source_coverage": "limited", "search_limit_reached": True}, {}, {}, 0, True, None),
+    (0, 3, {"unknown_verifications": 1}, {}, {"incomplete_pattern": 1}, 0, True,
+     "Matching train information could not be confirmed. Please try again."),
+    (0, 3, {"confirmed_non_matches": 3}, {}, {}, 0, True, None),
+    (2, 3, {}, {}, {"pattern_unavailable": 1}, 0, True,
+     "Some train information is currently unavailable. Please try again."),
+    (3, 3, {}, {}, {}, 1, False,
+     "Some departure times are unavailable. Please check again before travelling."),
+    (3, 3, {}, {}, {"missing_departure_time": 1}, 0, False,
+     "Some departure times are unavailable. Please check again before travelling."),
+    (3, 3, {}, {}, {"api_unhealthy": 1}, 0, False,
+     "Some train information is currently unavailable. Please try again."),
+    (3, 3, {}, {}, {}, 0, False, None),
+])
+def test_search_presentation_separates_routine_coverage_from_important_information(
+        returned, requested, metadata, ordering, reasons, missing, caption, warning):
+    from copy import deepcopy
+    original = deepcopy((metadata, ordering, reasons))
+    result = search_presentation(returned_count=returned, requested_count=requested,
+        metadata=metadata, ordering=ordering, unknown_reasons=reasons, missing_times=missing)
+    assert result.coverage_caption == ("Other services may be available." if caption else None)
+    assert result.information_warning == warning
+    assert (metadata, ordering, reasons) == original
+    assert SearchPresentation.model_validate_json(result.model_dump_json()) == result
 
 
 @pytest.mark.parametrize("seconds,expected", [

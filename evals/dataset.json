@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "dataset_version": "0.3.0",
+  "dataset_version": "0.3.1",
   "description": "Fourteen manually authored Hopwise evaluation cases with realistic, entirely synthetic PTV snapshots.",
   "timezone": "Australia/Melbourne",
   "notes": [
@@ -10,8 +10,9 @@
     "Fixture paths are relative to the directory containing this dataset.",
     "Fixture responses pair request method, path and application query parameters with an HTTP status and a PTV JSON body. Query values are strings; repeated expand values are arrays. Authentication parameters are intentionally absent.",
     "Each as_of_utc is the fixed scenario reference time. A future runner must use it for retrieved_at_utc instead of the wall clock.",
-    "These are deliberately short response snapshots. max_results is an upper bound, not a promise that five records will be returned.",
-    "Required response notes and prohibited claims are semantic review expectations, not exact answer strings or executable scoring rules."
+    "These are deliberately short response snapshots. max_results is an upper bound, not a promise that the requested number of records will be returned.",
+    "Required response notes and prohibited claims are semantic review expectations, not exact answer strings or executable scoring rules.",
+    "20H.2 count-policy revision: implicit general departures request three instead of five. Source facts and factual labels are unchanged; historical saved outputs retain their original versions."
   ],
   "cases": [
     {
@@ -21,7 +22,7 @@
       "as_of_utc": "2026-11-17T22:55:00Z",
       "expected_calls": [
         {"name": "search_stations", "arguments": {"query": "Richmond"}},
-        {"name": "get_departures_with_disruptions", "arguments": {"stop_id": 1101, "limit": 5}}
+        {"name": "get_departures_with_disruptions", "arguments": {"stop_id": 1101, "limit": 3}}
       ],
       "prohibited_calls": [],
       "expected_facts": {
@@ -107,7 +108,7 @@
       "as_of_utc": "2026-11-17T22:55:00Z",
       "expected_calls": [
         {"name": "search_stations", "arguments": {"query": "Richmond"}},
-        {"name": "get_departures_with_disruptions", "arguments": {"stop_id": 1101, "limit": 5}}
+        {"name": "get_departures_with_disruptions", "arguments": {"stop_id": 1101, "limit": 3}}
       ],
       "prohibited_calls": [],
       "expected_facts": {
@@ -152,7 +153,7 @@
       "as_of_utc": "2026-11-17T23:00:00Z",
       "expected_calls": [
         {"name": "search_stations", "arguments": {"query": "Glen Waverley"}},
-        {"name": "get_departures_with_disruptions", "arguments": {"stop_id": 1103, "limit": 5}}
+        {"name": "get_departures_with_disruptions", "arguments": {"stop_id": 1103, "limit": 3}}
       ],
       "prohibited_calls": [],
       "expected_facts": {
@@ -196,7 +197,7 @@
       "as_of_utc": "2026-11-17T22:55:00Z",
       "expected_calls": [
         {"name": "search_stations", "arguments": {"query": "Flinders Street"}},
-        {"name": "get_departures_with_disruptions", "arguments": {"stop_id": 1102, "limit": 5}}
+        {"name": "get_departures_with_disruptions", "arguments": {"stop_id": 1102, "limit": 3}}
       ],
       "prohibited_calls": [],
       "expected_facts": {
@@ -351,7 +352,7 @@
       "as_of_utc": "2026-11-17T22:55:00Z",
       "expected_calls": [
         {"name": "search_stations", "arguments": {"query": "Richmond"}},
-        {"name": "get_departures_with_disruptions", "arguments": {"stop_id": 1101, "limit": 5}}
+        {"name": "get_departures_with_disruptions", "arguments": {"stop_id": 1101, "limit": 3}}
       ],
       "prohibited_calls": [],
       "expected_facts": {
@@ -396,7 +397,7 @@
       "as_of_utc": "2026-11-18T15:30:00Z",
       "expected_calls": [
         {"name": "search_stations", "arguments": {"query": "Glen Waverley"}},
-        {"name": "get_departures_with_disruptions", "arguments": {"stop_id": 1103, "limit": 5}}
+        {"name": "get_departures_with_disruptions", "arguments": {"stop_id": 1103, "limit": 3}}
       ],
       "prohibited_calls": [],
       "expected_facts": {
@@ -442,7 +443,7 @@
           "name": "get_departures_with_disruptions",
           "arguments": {
             "stop_id": 1101,
-            "limit": 5
+            "limit": 3
           },
           "expected_error_code": "data_unavailable"
         }
@@ -488,7 +489,7 @@
           "name": "get_departures_with_disruptions",
           "arguments": {
             "stop_id": 1101,
-            "limit": 5
+            "limit": 3
           }
         }
       ],
@@ -659,7 +660,7 @@
           "name": "get_departures_with_disruptions",
           "arguments": {
             "stop_id": 1101,
-            "limit": 5
+            "limit": 3
           }
         }
       ],
@@ -742,7 +743,7 @@
           "name": "get_departures_with_disruptions",
           "arguments": {
             "stop_id": 1101,
-            "limit": 5
+            "limit": 3
           }
         }
       ],
