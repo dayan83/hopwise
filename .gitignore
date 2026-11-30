@@ -31,3 +31,5 @@ Thumbs.db
 
 # Sanitized local operational usage records (never release content).
 /logs/
+
+/openai_usage_Screenshot 2026-11-30 113531.png
