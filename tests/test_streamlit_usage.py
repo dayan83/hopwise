@@ -1,6 +1,7 @@
 """Session admission and telemetry through the passenger UI, entirely offline."""
 
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import socket
 from unittest.mock import Mock
@@ -15,6 +16,8 @@ from streamlit.testing.v1 import AppTest
 import agent
 import app_safety
 from conversation import ConversationState
+from departure_continuation import ContinuationCursor, ServiceIdentity
+from departure_time import DepartureWindow
 from evals.fixture_transport import FixtureTransport
 from evals.multiturn import ScriptedClient
 import operational_metrics
@@ -138,9 +141,19 @@ def test_reset_clears_context_and_duplicate_history_without_affecting_other_stat
     application.session_state["unrelated"] = {"keep": True}
     conversation = application.session_state["conversation_state"]
     conversation.station_name, conversation.destination_name, conversation.departure_limit = "Richmond", "Blackburn", 2
+    boundary = datetime(2026, 11, 30, 5, tzinfo=timezone.utc)
+    conversation.departure_window = DepartureWindow(start_utc=boundary, end_utc=boundary + timedelta(hours=8), strictly_after=True)
+    departure_time = boundary + timedelta(minutes=3)
+    conversation.continuation = ContinuationCursor(1162, 9002, conversation.departure_window, departure_time,
+        frozenset({ServiceIdentity(1162, 2101, "synthetic-run", departure_time)}))
+    saved_cursor = conversation.continuation
+    application.run()
+    assert conversation.continuation is saved_cursor and conversation.departure_window is not None
+    assert assistant.call_count == 1
     application.button(key="new_conversation").click().run()
     assert application.session_state["conversation_state"] is conversation
     assert conversation.preferences() == ConversationState().preferences()
+    assert conversation.departure_window is None and conversation.continuation is None
     assert application.session_state["unrelated"] == {"keep": True}
     assert application.session_state[CAPTURES_KEY] == []
     ask(application)
@@ -221,7 +234,7 @@ def test_ui_records_real_fixture_counts_without_tracing_or_extra_calls(assistant
     assert not application.tabs
     assert not application.chat_message[1].expander
     assert application.session_state["chat_messages"][-1]["departure_view"]
-    assert not application.checkbox[0].value
+    assert not application.checkbox and not application.sidebar.children
     event, = events()
     assert event["openai_requests"] == 3 and event["ptv_requests"] == 2 and event["tool_calls"] == 2
     assert event["input_tokens"] is None and event["success"]

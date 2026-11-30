@@ -592,6 +592,7 @@ def test_cards_and_context_remain_isolated_between_browser_sessions(monkeypatch)
 
 
 def test_diagnostic_toggle_keeps_saved_cards_and_does_not_refetch(monkeypatch):
+    monkeypatch.setenv("HOPWISE_SHOW_DEV_DIAGNOSTICS", "true")
     item = plan()
     fake, executions = install(monkeypatch, [item])
     application = app()

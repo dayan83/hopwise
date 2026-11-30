@@ -135,24 +135,67 @@ removed afterwards.
 
 ## Local branding
 
-The three owner-supplied PNG files are present under `assets/`, unmodified:
+Increment 20G.1 replaces the previous speech-bubble header with the approved
+train/wordmark banner and H favicon. The originals remain unmodified:
 
 | File | Use |
 | --- | --- |
-| `hopwise_icon_64.png` | Streamlit browser favicon |
-| `hopwise_icon_128.png` | 48-pixel image beside the existing Hopwise title |
-| `hopwise_icon_512.png` | Original high-resolution asset retained for release |
+| `Hopwise Transit H Icon.png` | Original 1254-pixel H icon; favicon fallback |
+| `hopwise_banner.png` | Original standalone 2172 × 724 banner; header fallback |
+| `hopwise_favicon_32.png` | Cropped/resized H icon used for the browser tab |
+| `hopwise_favicon_16.png` | Small favicon variant retained for release/inspection |
+| `hopwise_header.png` | Losslessly cropped 2040 × 545 train/wordmark/slogan header |
 
-Paths resolve from the entrypoint, not the working directory. Missing icons
-degrade to the ordinary title/default favicon, without an external download.
-The header uses a native horizontal container and descriptive image alt text,
-with no custom CSS. The image's central artwork has its own opaque background,
-so its internal colours remain the same on light/dark pages; inspect actual
-favicon size, mobile wrapping and both browser themes manually. No image was
-generated, recoloured or redesigned. All three PNGs must be included in the
-eventual Git release; they are not ignored and have not been staged here.
+Paths resolve from the entrypoint, not the working directory, and work on Linux
+with the actual source filenames. The sole header is a native `st.image` with
+`width="stretch"`, preserving its aspect ratio without fixed height or custom CSS.
+It includes the approved slogan, “Your guide to trains in Melbourne”; the old
+Streamlit title/subtitle/description is removed to avoid duplicated branding.
+Chat controls, reset, cards, diagnostics and disclosure remain unchanged.
+
+Missing derivatives use the approved originals; missing header sources fall back
+to a plain title/slogan. No external artwork is fetched. Both originals are
+opaque RGB images. Desktop/mobile visual inspection should check slogan size,
+light/dark page backgrounds and cached favicons. No artwork was regenerated or
+recoloured. The previous three icon files are retained but no longer displayed.
+See [asset preparation and release contents](../assets/README.md) for exact crops,
+checksums and all five new PNGs to include in the eventual release commit.
+
+20G.1 validation passed **1,983 offline tests**, including 31 focused branding/chat
+checks. Original checksums and lossless header pixels match; native stretch sizing,
+fallback paths, one-image rendering, reruns and chat controls are covered by AppTest.
+A temporary localhost preview blocked provider calls, but headless Edge did not
+expose a usable debugging target. Actual desktop/mobile screenshots, favicon cache
+behaviour and light/dark visual appearance remain manual browser checks. The
+temporary server was stopped; no hosting or provider calls were performed.
 
 ## Validation
+
+Increment 20G.2 removes the entire developer sidebar from the passenger default.
+`HOPWISE_SHOW_DEV_DIAGNOSTICS` must explicitly equal `true` (case-insensitive,
+surrounding whitespace ignored) before any sidebar widgets are created. Missing,
+false or invalid values disable it, clear retained UI captures and remove the
+old capture-checkbox state. There is no passenger toggle for this setting.
+Re-enabling the local panel leaves capture unchecked until explicitly selected.
+Page configuration starts the sidebar collapsed, but hiding the developer content
+does not depend on that state or CSS. No sidebar blocks are created when disabled.
+
+Keep this flag unset/false on hosted deployments. Developers may enable it locally
+before restarting Streamlit; the existing sanitized, session-only capture/download
+functionality remains available. Console/error diagnostics, support references,
+JSONL usage telemetry and API cost controls are independent of the flag. Branding,
+chat, train cards and conversation reset behaviour are unchanged. Check the default
+in both browser themes and at mobile width after a restart/hard refresh; AppTest
+verifies an empty sidebar tree but does not render browser chrome/expand triggers.
+
+Increment 20G.3 labels the existing reset control **New chat**, with a plus icon,
+native secondary button border and the help text “Clear this conversation and
+start fresh.” A native right-aligned horizontal container places the compact,
+content-width button below the banner and above the chat. No fixed-width columns
+or custom CSS are used; Streamlit handles theme colours and responsive alignment.
+The existing widget key and reset path remain unchanged, including clearing time
+windows, continuation, saved messages/cards and diagnostic captures, while leaving
+other sessions and unrelated state alone. Reset makes no provider requests.
 
 The offline suite covers canonical names and provenance, ambiguity, no added
 requests, direct cards without duplicate narratives, mixed tool answers, empty

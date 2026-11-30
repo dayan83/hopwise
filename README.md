@@ -178,7 +178,7 @@ Type a question into the welcome screen's chat input. Two small text examples
 offer ideas without submitting requests. After the first answer, the input moves
 to the bottom of the page for follow-up questions.
 Follow with **"What about just the next two?"** or **"And from Flinders Street
-instead?"** without repeating the original question. **New conversation** clears
+instead?"** without repeating the original question. **New chat** clears
 chat and conversation preferences without submitting another question.
 
 Departure snapshots render directly as compact cards in one response area.
@@ -203,12 +203,15 @@ it. Ambiguous and unsupported times ask for clarification. See the
 Arrival predictions are not implemented; the [read-only feasibility audit](docs/arrival_time_feasibility.md)
 explains why destination departure timestamps cannot be relabelled as arrivals.
 
-For a deliberate live diagnostic capture, open **Developer diagnostics** in the
-sidebar and enable **Capture agent diagnostics** before submitting a question.
+The passenger app renders no developer sidebar by default. For local development
+only, explicitly set `HOPWISE_SHOW_DEV_DIAGNOSTICS=true` before launching/restarting
+Streamlit. Only then open **Developer diagnostics** in the sidebar and enable
+**Capture agent diagnostics** before submitting a question. Keep the environment
+flag unset or false for hosted deployments; missing/invalid values disable it.
 Choose its captured chat turn and click **Download sanitized trace**. Keep the
 visible answer available for comparison: arbitrary question/answer text is omitted
 from exports for privacy. The latest five captures stay only in that session;
-turning capture off or choosing **New conversation** clears them. Toggling,
+turning capture off or choosing **New chat** clears them. Toggling,
 selecting and downloading do not request new train or LLM data. See the
 [capture contract and limitations](docs/architecture.md#opt-in-streamlit-diagnostic-downloads-19c5).
 

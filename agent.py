@@ -540,7 +540,7 @@ named or remembered, ask exactly: Which Melbourne train station would you like d
         else:
             def record_tool(arguments, result):
                 nonlocal clarification, departure_attempted, line_disruptions_attempted, pending_cursor, cursor_ready, departure_results
-                if call.name in {"get_departures_with_disruptions", "get_departures_to_destination"}:
+                if isinstance(call.name, str) and call.name in {"get_departures_with_disruptions", "get_departures_to_destination"}:
                     departure_results += 1
                     if conversation is not None and arguments is not None and result.get("ok") and "board" in result:
                         origin = arguments.get("origin_stop_id", arguments.get("stop_id"))

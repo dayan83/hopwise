@@ -1,6 +1,7 @@
 """Hopwise's passenger chat interface; transport logic stays in the existing agent."""
 
 import json
+import os
 from copy import copy
 from pathlib import Path
 
@@ -25,6 +26,12 @@ CHAT_PLACEHOLDER = "Ask about your train journey..."
 EXAMPLES = ('Examples: "Next train from Flinders Street to Blackburn?" · '
             '"Any disruptions on the Belgrave line?"')
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+BRANDING_ALT = "Hopwise — Your guide to trains in Melbourne. Blue and green train illustration."
+
+
+def _branding_asset(*names):
+    """Prefer bundled derivatives, then approved originals; never fetch artwork."""
+    return next((ASSETS_DIR / name for name in names if (ASSETS_DIR / name).is_file()), None)
 
 
 def _render_message(message):
@@ -53,6 +60,11 @@ def _render_message(message):
 
 
 def _diagnostic_controls():
+    if os.environ.get("HOPWISE_SHOW_DEV_DIAGNOSTICS", "").strip().casefold() != "true":
+        # Do not construct sidebar blocks or preserve an old enabled checkbox.
+        clear_captures(st.session_state)
+        st.session_state.pop("capture_agent_diagnostics", None)
+        return False, None
     with st.sidebar.expander("Developer diagnostics"):
         capture = st.checkbox("Capture agent diagnostics", value=False, key="capture_agent_diagnostics")
         if not capture:
@@ -63,6 +75,8 @@ def _diagnostic_controls():
 
 
 def _show_captures(panel):
+    if panel is None:
+        return
     with panel:
         captures = st.session_state.get(CAPTURES_KEY, [])
         if not captures:
@@ -83,7 +97,10 @@ def _show_captures(panel):
 def _show_ai_assistant():
     conversation = st.session_state.setdefault("conversation_state", ConversationState())
     guard = st.session_state.setdefault("submission_guard", SessionGuard())
-    reset = st.button("New conversation", key="new_conversation", type="tertiary")
+    with st.container(horizontal=True, horizontal_alignment="right"):
+        reset = st.button("New chat", key="new_conversation", type="secondary",
+                          icon=":material/add:", width="content",
+                          help="Clear this conversation and start fresh.")
     if reset:
         def clear_conversation(active):
             # Detach active work: it must not repopulate reset preferences.
@@ -199,15 +216,16 @@ def _execute_question(question, conversation, messages, capture, guard, submissi
 
 
 def main():
-    favicon = ASSETS_DIR / "hopwise_icon_64.png"
-    logo = ASSETS_DIR / "hopwise_icon_128.png"
-    st.set_page_config(page_title="Hopwise", page_icon=str(favicon) if favicon.is_file() else None)
-    with st.container(horizontal=True, vertical_alignment="center", gap="small"):
-        if logo.is_file():
-            st.image(str(logo), width=48, alt="Hopwise train and conversation icon")
+    favicon = _branding_asset("hopwise_favicon_32.png", "Hopwise Transit H Icon.png")
+    banner = _branding_asset("hopwise_header.png", "hopwise_banner.png")
+    st.set_page_config(page_title="Hopwise", page_icon=str(favicon) if favicon else None,
+                       initial_sidebar_state="collapsed")
+    if banner is not None:
+        # Native responsive sizing preserves the complete artwork/aspect ratio.
+        st.image(str(banner), width="stretch", alt=BRANDING_ALT)
+    else:
         st.title("Hopwise")
-    st.subheader("Your Melbourne train assistant")
-    st.write("Ask about upcoming trains, destinations and disruptions.")
+        st.write("Your guide to trains in Melbourne")
     try:
         validate_startup()
     except Exception as error:

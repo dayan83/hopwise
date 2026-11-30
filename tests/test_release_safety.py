@@ -115,6 +115,8 @@ def test_missing_runtime_asset_fails_startup_safely(monkeypatch, tmp_path):
 @pytest.mark.parametrize("capture", [False, True])
 @pytest.mark.parametrize("error_type", [RuntimeError, KeyError, OSError])
 def test_unexpected_agent_failure_is_safe_diagnosable_and_not_replayed(monkeypatch, caplog, capture, error_type):
+    if capture:
+        monkeypatch.setenv("HOPWISE_SHOW_DEV_DIAGNOSTICS", "true")
     error = error_type(PRIVATE)
     answer = Mock(side_effect=[error, "Recovered answer"])
     monkeypatch.setattr(agent, "answer_question_from_env", answer)

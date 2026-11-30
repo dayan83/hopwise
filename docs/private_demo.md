@@ -153,7 +153,10 @@ must leave cost unavailable. See [OpenAI pricing](https://openai.com/api/pricing
 5. Enter the five existing variables using host-managed secrets. Use root-level
    TOML strings with the same names as `.env.example`: `PTV_DEV_ID`, `PTV_API_KEY`,
    HTTPS `PTV_BASE_URL`, `OPENAI_API_KEY` and `OPENAI_MODEL`. Add optional limit
-   settings and keep `HOPWISE_DESTINATION_PATTERN_POLICY="fixed10"`. Never paste
+   settings and keep `HOPWISE_DESTINATION_PATTERN_POLICY="fixed10"`. Keep
+   `HOPWISE_SHOW_DEV_DIAGNOSTICS` unset or `"false"` on the host: developer sidebar
+   controls are only for explicitly enabled local use. Console diagnostics,
+   sanitized operational logs and support references remain available. Never paste
    secrets into Git, screenshots or issue reports. Root-level Streamlit secrets
    expose environment variables; nested tables do not. See [secrets management](https://docs.streamlit.io/develop/concepts/connections/secrets-management).
 6. Confirm `showErrorDetails="none"` remains effective. Use HTTPS and perform

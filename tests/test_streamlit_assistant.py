@@ -65,9 +65,9 @@ def ask(application, question=QUESTION):
 def test_empty_page_has_inline_input_and_only_informational_examples(assistant, services):
     application = app()
     assert not application.exception
-    assert application.title[0].value == "Hopwise"
-    assert [heading.value for heading in application.subheader] == ["Your Melbourne train assistant"]
-    assert "Ask about upcoming trains, destinations and disruptions." in [item.value for item in application.markdown]
+    assert len(application.get("image")) == 1
+    assert "Hopwise" in application.get("image")[0].proto.imgs[0].alt
+    assert not application.title and not application.subheader  # Wordmark/slogan are in the banner.
     assert len(application.chat_input) == 1
     chat = application.chat_input[0]
     assert chat.proto.placeholder == "Ask about your train journey..."
@@ -76,11 +76,11 @@ def test_empty_page_has_inline_input_and_only_informational_examples(assistant, 
     assert len(application.main.caption) == 2  # Examples plus source/disclosure footer.
     assert "Flinders Street to Blackburn?" in application.main.caption[0].value
     assert "Any disruptions on the Belgrave line?" in application.main.caption[0].value
-    assert [button.label for button in application.button] == ["New conversation"]
-    assert application.button[0].proto.type == "tertiary"
+    assert [button.label for button in application.button] == ["New chat"]
+    assert application.button[0].proto.type == "secondary"
     assert not application.main.expander and not application.text_input and not application.selectbox
-    assert [item.label for item in application.sidebar.expander] == ["Developer diagnostics"]
-    assert application.checkbox[0].label == "Capture agent diagnostics" and not application.checkbox[0].value
+    assert not application.sidebar.children
+    assert not application.checkbox and not application.get("download_button")
     assert not application.get("form") and not application.dataframe
     assert not application.chat_message
     assert application.session_state["chat_messages"] == []
@@ -89,6 +89,25 @@ def test_empty_page_has_inline_input_and_only_informational_examples(assistant, 
     assistant.assert_not_called()
     for service in services:
         service.assert_not_called()
+
+
+def test_new_chat_is_a_compact_secondary_button_above_chat_and_below_branding(monkeypatch, assistant):
+    containers = Mock(wraps=st.container)
+    buttons = Mock(wraps=st.button)
+    monkeypatch.setattr(st, "container", containers)
+    monkeypatch.setattr(st, "button", buttons)
+    application = app()
+    assert not application.exception
+    containers.assert_any_call(horizontal=True, horizontal_alignment="right")
+    buttons.assert_any_call("New chat", key="new_conversation", type="secondary", icon=":material/add:",
+                            width="content", help="Clear this conversation and start fresh.")
+    button = application.button(key="new_conversation")
+    assert button.proto.help == "Clear this conversation and start fresh."
+    assert button.proto.icon == ":material/add:" and button.proto.type == "secondary"
+    content = list(application.main)
+    assert content.index(application.get("image")[0]) < content.index(button) < content.index(application.chat_input[0])
+    assert not application.sidebar.children
+    assistant.assert_not_called()
 
 
 def test_first_submission_moves_input_to_bottom_and_preserves_exact_answer_once(assistant):
@@ -133,8 +152,10 @@ def test_follow_ups_keep_history_and_origin_destination_count_context(assistant)
     assert snapshots == [{"station_name": None, "departure_limit": None},
                          {"station_name": "Richmond", "departure_limit": 1, "destination_name": "Blackburn"}]
     assert conversation.preferences() == {"station_name": "Richmond", "departure_limit": 2, "destination_name": "Blackburn"}
-    assert assistant.call_args_list == [call(first, conversation=conversation, presentation=ANY),
-                                        call(follow_up, conversation=conversation, presentation=ANY)]
+    assert assistant.call_args_list == [call(first, conversation=ConversationState("Richmond", 1, "Blackburn"), presentation=ANY),
+                                        call(follow_up, conversation=ConversationState("Richmond", 2, "Blackburn"), presentation=ANY)]
+    assert all(item.kwargs["conversation"] is not conversation for item in assistant.call_args_list)
+    assert assistant.call_args_list[0].kwargs["conversation"] is not assistant.call_args_list[1].kwargs["conversation"]
     assert len(application.chat_message) == 4
     assert application.chat_input[0].proto.is_auto_positioned_at_bottom
     application.run()
@@ -228,7 +249,8 @@ def test_browser_sessions_remain_isolated_with_independent_input_positions(assis
     second.button(key="new_conversation").click().run()
     assert first_context.destination_name == "Blackburn" and first_context.departure_limit == 2
     assert len(first.session_state["chat_messages"]) == 2
-    assistant.assert_called_once_with(QUESTION, conversation=first_context, presentation=ANY)
+    assistant.assert_called_once_with(QUESTION, conversation=ConversationState(), presentation=ANY)
+    assert assistant.call_args.kwargs["conversation"] is not first_context
 
 
 def test_progress_indicator_wraps_existing_agent_call(monkeypatch, assistant):

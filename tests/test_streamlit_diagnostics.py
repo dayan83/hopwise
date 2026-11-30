@@ -36,6 +36,8 @@ DIAGNOSTICS = {
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
+    # Tests for the retained local developer interface opt in explicitly.
+    monkeypatch.setenv("HOPWISE_SHOW_DEV_DIAGNOSTICS", "true")
     monkeypatch.setenv("HOPWISE_DUPLICATE_WINDOW_SECONDS", "0")
     def forbidden(*args, **kwargs):
         pytest.fail("Streamlit diagnostics tests must not load credentials or call live APIs")
@@ -96,7 +98,7 @@ def ask(application, question=QUESTION):
     return application.chat_input[0].set_value(question).run()
 
 
-def test_capture_disabled_by_default_and_no_collector_is_constructed(assistant, monkeypatch, downloads):
+def test_local_developer_capture_is_disabled_until_explicitly_selected(assistant, monkeypatch, downloads):
     def forbidden():
         pytest.fail("Disabled capture must not create an AgentTrace")
     monkeypatch.setattr(agent_trace, "AgentTrace", forbidden)
@@ -106,6 +108,75 @@ def test_capture_disabled_by_default_and_no_collector_is_constructed(assistant, 
     assert application.session_state[CAPTURES_KEY] == [] and not downloads
     assert assistant.call_args.kwargs == {"conversation": application.session_state["conversation_state"], "presentation": ANY}
     assert "No captured trace available." in [item.value for item in application.sidebar.caption]
+
+
+@pytest.mark.parametrize("flag", [None, "", "false", "False", "0", "1", "yes", "tru", "true extra"])
+def test_passenger_sidebar_absent_for_missing_or_invalid_configuration(assistant, monkeypatch, downloads, flag):
+    if flag is None:
+        monkeypatch.delenv("HOPWISE_SHOW_DEV_DIAGNOSTICS", raising=False)
+    else:
+        monkeypatch.setenv("HOPWISE_SHOW_DEV_DIAGNOSTICS", flag)
+    monkeypatch.setattr(agent_trace, "AgentTrace", Mock(side_effect=AssertionError("Passenger mode must not capture traces")))
+    application = app()
+    assert not application.exception and not application.sidebar.children
+    assert not application.checkbox and not application.selectbox and not application.get("download_button")
+    assert len(application.get("image")) == len(application.chat_input) == 1
+    assert [button.label for button in application.button] == ["New chat"]
+    ask(application)
+    assert not application.exception and not application.sidebar.children
+    assert "trace" not in assistant.call_args.kwargs
+    assert application.session_state[CAPTURES_KEY] == [] and not downloads
+    application.session_state["unrelated"] = "keep"
+    application.button(key="new_conversation").click().run()
+    assert application.session_state["chat_messages"] == []
+    assert application.session_state["conversation_state"].preferences() == {"station_name": None, "departure_limit": None}
+    assert application.session_state["unrelated"] == "keep"
+    assert not application.sidebar.children and assistant.call_count == 1
+
+
+@pytest.mark.parametrize("flag", ["true", "TRUE", " true "])
+def test_local_diagnostics_require_an_explicit_environment_opt_in(assistant, monkeypatch, flag):
+    monkeypatch.setenv("HOPWISE_SHOW_DEV_DIAGNOSTICS", flag)
+    application = app()
+    assert [item.label for item in application.sidebar.expander] == ["Developer diagnostics"]
+    assert application.checkbox(key="capture_agent_diagnostics").value is False
+    assert not application.session_state[CAPTURES_KEY]
+    ask(enable(application))
+    assert len(application.session_state[CAPTURES_KEY]) == 1
+    assert "trace" in assistant.call_args.kwargs and assistant.call_count == 1
+
+
+def test_disabling_local_diagnostics_removes_old_controls_and_retained_captures(assistant, monkeypatch, downloads):
+    application = ask(enable(app()))
+    assert application.session_state[CAPTURES_KEY] and downloads
+    messages = list(application.session_state["chat_messages"])
+    application.session_state["unrelated"] = "keep"
+    monkeypatch.delenv("HOPWISE_SHOW_DEV_DIAGNOSTICS")
+    application.run()
+    assert not application.exception and not application.sidebar.children
+    assert not application.checkbox and not application.selectbox and not application.get("download_button")
+    assert "capture_agent_diagnostics" not in application.session_state
+    assert application.session_state[CAPTURES_KEY] == []
+    assert application.session_state["chat_messages"] == messages and application.session_state["unrelated"] == "keep"
+    assert assistant.call_count == 1
+    monkeypatch.setenv("HOPWISE_SHOW_DEV_DIAGNOSTICS", "true")
+    application.run()
+    assert not application.checkbox(key="capture_agent_diagnostics").value
+    assert application.session_state[CAPTURES_KEY] == [] and assistant.call_count == 1
+
+
+def test_passenger_widget_state_cannot_enable_diagnostics(assistant, monkeypatch, downloads):
+    monkeypatch.delenv("HOPWISE_SHOW_DEV_DIAGNOSTICS")
+    application = app()
+    application.session_state["capture_agent_diagnostics"] = True
+    application.session_state[CAPTURES_KEY] = [{"question": "synthetic-private-question", "api_key": "synthetic-private-key"}]
+    application.run()
+    ask(application)
+    assert not application.exception and not application.sidebar.children and not downloads
+    assert "trace" not in assistant.call_args.kwargs
+    assert application.session_state[CAPTURES_KEY] == []
+    displayed = " ".join(item.value for item in [*application.markdown, *application.caption])
+    assert "synthetic-private" not in displayed
 
 
 def test_success_capture_preserves_metrics_and_downloads_valid_json(assistant, downloads):
