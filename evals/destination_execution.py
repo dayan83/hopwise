@@ -9,6 +9,22 @@ from pathlib import Path
 CONTRACT_PATH = Path(__file__).with_name("destination_execution_v0_2.json")
 
 
+def _matches_source_hashes(path, *expected):
+    """Bind every digest to the same source, allowing only LF/CRLF conversion.
+
+    The frozen contract was hashed from a CRLF checkout. Keep those pins and
+    raw saved-run hashes intact; Git may check out the same source with LF.
+    Do not parse/reserialize JSON or normalize any other bytes.
+    """
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return False
+    lf = raw.replace(b"\r\n", b"\n")
+    hashes = {sha256(content).hexdigest() for content in (raw, lf, lf.replace(b"\n", b"\r\n"))}
+    return all(isinstance(digest, str) and digest in hashes for digest in expected)
+
+
 def execution_spec(spec, record):
     """Apply exact independent HTTP/counter expectations to prefix-v1 runs only.
 
@@ -26,8 +42,10 @@ def execution_spec(spec, record):
     item = data["fixtures"].get(spec.get("fixture"))
     if item is None:
         return spec, None
-    integrity = (sha256(CONTRACT_PATH.with_name("destination_dataset.json").read_bytes()).hexdigest()
-                 == data["base_dataset_sha256"] and record.get("fixture_sha256") == item["fixture_sha256"]
+    integrity = (_matches_source_hashes(CONTRACT_PATH.with_name("destination_dataset.json"),
+                                       data["base_dataset_sha256"])
+                 and _matches_source_hashes(CONTRACT_PATH.parent / spec["fixture"],
+                                            item["fixture_sha256"], record.get("fixture_sha256"))
                  and (destination[0].get("arguments") or {}).get("limit") == item["limit"])
     evidence = {"profile": data["profile"], "sha256": sha256(CONTRACT_PATH.read_bytes()).hexdigest(),
                 "integrity": integrity}
