@@ -1,0 +1,6 @@
+# Collector deployment only. Root application dependencies remain unchanged.
+httpx==0.28.1
+pydantic==2.14.3
+gtfs-realtime-bindings==2.2.0
+protobuf==7.36.2
+boto3>=1.40,<2

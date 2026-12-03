@@ -1,0 +1,1410 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Transform": "AWS::Serverless-2016-10-31",
+  "Description": "Hopwise Bronze collector. All collection gates disabled. No secrets or static archives in this template.",
+  "Metadata": {
+    "PreparedIncrement": "21B.3B.2",
+    "Safety": "Missing DynamoDB control fails closed. No custom-resource initialization or automatic collection.",
+    "Benchmark": "Use the offline window planner before enabling. Finite StartDate/EndDate required; max30minute window is independently validated by local preparation.",
+    "Permissions": "Four owner-created runtime boundaries required. Named IAM roles retained; boundary removal and role cleanup require owner action.",
+    "Concurrency": "Shared regional concurrency; no function reservations. SQS maximum two limits this mapping only. DynamoDB lease/slot/rate/stop gates protect live provider work."
+  },
+  "Parameters": {
+    "ResourcePrefix": {
+      "Type": "String",
+      "Default": "hopwise",
+      "AllowedPattern": "[a-z][a-z0-9-]{1,11}"
+    },
+    "EnvironmentName": {
+      "Type": "String",
+      "Default": "research",
+      "AllowedPattern": "[a-z][a-z0-9-]{1,9}"
+    },
+    "BronzeBucketName": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "^$|[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]"
+    },
+    "KeyParameterName": {
+      "Type": "String",
+      "Default": "/hopwise/research/gtfs-rt-key",
+      "AllowedPattern": "/[A-Za-z0-9_.\\-/]{1,200}"
+    },
+    "StaticFeedId": {
+      "Type": "String",
+      "AllowedPattern": "[A-Za-z0-9_.:-]{1,256}"
+    },
+    "MappingSha256": {
+      "Type": "String",
+      "AllowedPattern": "[a-f0-9]{64}"
+    },
+    "StaticManifestSha256": {
+      "Type": "String",
+      "AllowedPattern": "[a-f0-9]{64}"
+    },
+    "WorkerMemory": {
+      "Type": "Number",
+      "Default": 256,
+      "AllowedValues": [
+        128,
+        256,
+        512
+      ]
+    },
+    "WorkerTimeout": {
+      "Type": "Number",
+      "Default": 20,
+      "AllowedValues": [
+        10,
+        15,
+        20
+      ]
+    },
+    "DispatcherTimeout": {
+      "Type": "Number",
+      "Default": 30,
+      "AllowedValues": [
+        5,
+        10,
+        30
+      ]
+    },
+    "LogRetentionDays": {
+      "Type": "Number",
+      "Default": 7,
+      "AllowedValues": [
+        1,
+        3,
+        7,
+        14,
+        30
+      ]
+    },
+    "CollectionEnabled": {
+      "Type": "String",
+      "Default": "false",
+      "AllowedValues": [
+        "false",
+        "true"
+      ]
+    },
+    "QueueEnabled": {
+      "Type": "String",
+      "Default": "false",
+      "AllowedValues": [
+        "false",
+        "true"
+      ]
+    },
+    "ScheduleEnabled": {
+      "Type": "String",
+      "Default": "false",
+      "AllowedValues": [
+        "false",
+        "true"
+      ]
+    },
+    "BenchmarkStartUtc": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "^$|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.000Z"
+    },
+    "BenchmarkEndUtc": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "^$|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.000Z"
+    },
+    "AlarmTopicArn": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "^$|arn:aws:sns:ap-southeast-2:[0-9]{12}:[A-Za-z0-9_-]+"
+    }
+  },
+  "Conditions": {
+    "Sydney": {
+      "Fn::Equals": [
+        {
+          "Ref": "AWS::Region"
+        },
+        "ap-southeast-2"
+      ]
+    },
+    "Collect": {
+      "Fn::Equals": [
+        {
+          "Ref": "CollectionEnabled"
+        },
+        "true"
+      ]
+    },
+    "Consume": {
+      "Fn::And": [
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "CollectionEnabled"
+            },
+            "true"
+          ]
+        },
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "QueueEnabled"
+            },
+            "true"
+          ]
+        }
+      ]
+    },
+    "Schedule": {
+      "Fn::And": [
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "CollectionEnabled"
+            },
+            "true"
+          ]
+        },
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "QueueEnabled"
+            },
+            "true"
+          ]
+        },
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "ScheduleEnabled"
+            },
+            "true"
+          ]
+        }
+      ]
+    },
+    "NamedBucket": {
+      "Fn::Not": [
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "BronzeBucketName"
+            },
+            ""
+          ]
+        }
+      ]
+    },
+    "HasWindow": {
+      "Fn::And": [
+        {
+          "Fn::Not": [
+            {
+              "Fn::Equals": [
+                {
+                  "Ref": "BenchmarkStartUtc"
+                },
+                ""
+              ]
+            }
+          ]
+        },
+        {
+          "Fn::Not": [
+            {
+              "Fn::Equals": [
+                {
+                  "Ref": "BenchmarkEndUtc"
+                },
+                ""
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "Notify": {
+      "Fn::Not": [
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "AlarmTopicArn"
+            },
+            ""
+          ]
+        }
+      ]
+    }
+  },
+  "Rules": {
+    "ScheduleRequiresOtherGates": {
+      "RuleCondition": {
+        "Fn::Equals": [
+          {
+            "Ref": "ScheduleEnabled"
+          },
+          "true"
+        ]
+      },
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::And": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "CollectionEnabled"
+                  },
+                  "true"
+                ]
+              },
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "QueueEnabled"
+                  },
+                  "true"
+                ]
+              },
+              {
+                "Fn::Not": [
+                  {
+                    "Fn::Equals": [
+                      {
+                        "Ref": "BenchmarkStartUtc"
+                      },
+                      ""
+                    ]
+                  }
+                ]
+              },
+              {
+                "Fn::Not": [
+                  {
+                    "Fn::Equals": [
+                      {
+                        "Ref": "BenchmarkEndUtc"
+                      },
+                      ""
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "Enabling the schedule requires both other gates and an explicit bounded benchmark start/end. Validate the window offline before deployment."
+        }
+      ]
+    },
+    "BenchmarkDatesTogether": {
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Or": [
+              {
+                "Fn::And": [
+                  {
+                    "Fn::Equals": [
+                      {
+                        "Ref": "BenchmarkStartUtc"
+                      },
+                      ""
+                    ]
+                  },
+                  {
+                    "Fn::Equals": [
+                      {
+                        "Ref": "BenchmarkEndUtc"
+                      },
+                      ""
+                    ]
+                  }
+                ]
+              },
+              {
+                "Fn::And": [
+                  {
+                    "Fn::Not": [
+                      {
+                        "Fn::Equals": [
+                          {
+                            "Ref": "BenchmarkStartUtc"
+                          },
+                          ""
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "Fn::Not": [
+                      {
+                        "Fn::Equals": [
+                          {
+                            "Ref": "BenchmarkEndUtc"
+                          },
+                          ""
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "Supply both benchmark dates together, or leave both blank."
+        }
+      ]
+    }
+  },
+  "Resources": {
+    "BronzeBucket": {
+      "Type": "AWS::S3::Bucket",
+      "Condition": "Sydney",
+      "Properties": {
+        "BucketName": {
+          "Fn::If": [
+            "NamedBucket",
+            {
+              "Ref": "BronzeBucketName"
+            },
+            {
+              "Fn::Sub": "${ResourcePrefix}-${EnvironmentName}-${AWS::AccountId}-${AWS::Region}-bronze"
+            }
+          ]
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "OwnershipControls": {
+          "Rules": [
+            {
+              "ObjectOwnership": "BucketOwnerEnforced"
+            }
+          ]
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "VersioningConfiguration": {
+          "Status": "Enabled"
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "BronzeBucketPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Condition": "Sydney",
+      "Properties": {
+        "Bucket": {
+          "Ref": "BronzeBucket"
+        },
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "DenyInsecureTransport",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:*",
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "BronzeBucket",
+                    "Arn"
+                  ]
+                },
+                {
+                  "Fn::Sub": "${BronzeBucket.Arn}/*"
+                }
+              ],
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false"
+                }
+              }
+            },
+            {
+              "Sid": "RequireConditionalCreate",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:PutObject",
+              "Resource": {
+                "Fn::Sub": "${BronzeBucket.Arn}/bronze/*"
+              },
+              "Condition": {
+                "Null": {
+                  "s3:if-none-match": "true"
+                },
+                "Bool": {
+                  "s3:ObjectCreationOperation": "true"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "CoordinationTable": {
+      "Type": "AWS::DynamoDB::Table",
+      "Condition": "Sydney",
+      "Properties": {
+        "TableName": {
+          "Fn::Sub": "${ResourcePrefix}-${EnvironmentName}-coordination"
+        },
+        "BillingMode": "PAY_PER_REQUEST",
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "pk",
+            "AttributeType": "S"
+          }
+        ],
+        "KeySchema": [
+          {
+            "AttributeName": "pk",
+            "KeyType": "HASH"
+          }
+        ],
+        "SSESpecification": {
+          "SSEEnabled": false
+        },
+        "DeletionProtectionEnabled": true
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Metadata": {
+        "Encryption": "SSEEnabled=false selects always-on AWS-owned-key encryption, without extra KMS charges."
+      }
+    },
+    "DeadLetterQueue": {
+      "Type": "AWS::SQS::Queue",
+      "Condition": "Sydney",
+      "Properties": {
+        "QueueName": {
+          "Fn::Sub": "${ResourcePrefix}-${EnvironmentName}-dlq"
+        },
+        "SqsManagedSseEnabled": true,
+        "MessageRetentionPeriod": 1209600,
+        "RedriveAllowPolicy": {
+          "redrivePermission": "byQueue",
+          "sourceQueueArns": [
+            {
+              "Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${ResourcePrefix}-${EnvironmentName}-slots"
+            }
+          ]
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "CollectionQueue": {
+      "Type": "AWS::SQS::Queue",
+      "Condition": "Sydney",
+      "Properties": {
+        "QueueName": {
+          "Fn::Sub": "${ResourcePrefix}-${EnvironmentName}-slots"
+        },
+        "SqsManagedSseEnabled": true,
+        "DelaySeconds": 0,
+        "VisibilityTimeout": 120,
+        "MaximumMessageSize": 1024,
+        "ReceiveMessageWaitTimeSeconds": 20,
+        "MessageRetentionPeriod": 3600,
+        "RedrivePolicy": {
+          "deadLetterTargetArn": {
+            "Fn::GetAtt": [
+              "DeadLetterQueue",
+              "Arn"
+            ]
+          },
+          "maxReceiveCount": 2
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "CollectionQueuePolicy": {
+      "Type": "AWS::SQS::QueuePolicy",
+      "Condition": "Sydney",
+      "Properties": {
+        "Queues": [
+          {
+            "Ref": "CollectionQueue"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "TLSOnly",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "sqs:*",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "CollectionQueue",
+                  "Arn"
+                ]
+              },
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "DeadLetterQueuePolicy": {
+      "Type": "AWS::SQS::QueuePolicy",
+      "Condition": "Sydney",
+      "Properties": {
+        "Queues": [
+          {
+            "Ref": "DeadLetterQueue"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "TLSOnly",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "sqs:*",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "DeadLetterQueue",
+                  "Arn"
+                ]
+              },
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "DispatcherLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "Condition": "Sydney",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/aws/lambda/${ResourcePrefix}-${EnvironmentName}-dispatcher"
+        },
+        "RetentionInDays": {
+          "Ref": "LogRetentionDays"
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "WorkerLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "Condition": "Sydney",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/aws/lambda/${ResourcePrefix}-${EnvironmentName}-worker"
+        },
+        "RetentionInDays": {
+          "Ref": "LogRetentionDays"
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "SyntheticLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "Condition": "Sydney",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/aws/lambda/${ResourcePrefix}-${EnvironmentName}-synthetic"
+        },
+        "RetentionInDays": {
+          "Ref": "LogRetentionDays"
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "DispatcherRole": {
+      "Type": "AWS::IAM::Role",
+      "Condition": "Sydney",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "runtime-only",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-${EnvironmentName}-dispatcher:log-stream:*"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "sqs:SendMessage"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "CollectionQueue",
+                      "Arn"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "RoleName": {
+          "Fn::Sub": "${ResourcePrefix}-${EnvironmentName}-dispatcher-runtime"
+        },
+        "PermissionsBoundary": {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${ResourcePrefix}-${EnvironmentName}-DispatcherBoundary"
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "WorkerRole": {
+      "Type": "AWS::IAM::Role",
+      "Condition": "Sydney",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "runtime-only",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-${EnvironmentName}-worker:log-stream:*"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "sqs:ReceiveMessage",
+                    "sqs:DeleteMessage",
+                    "sqs:GetQueueAttributes"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "CollectionQueue",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "dynamodb:GetItem",
+                    "dynamodb:PutItem",
+                    "dynamodb:UpdateItem"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "CoordinationTable",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "ssm:GetParameter"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${KeyParameterName}"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "kms:Decrypt"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*"
+                  },
+                  "Condition": {
+                    "StringEquals": {
+                      "kms:ViaService": {
+                        "Fn::Sub": "ssm.${AWS::Region}.amazonaws.com"
+                      },
+                      "kms:EncryptionContext:PARAMETER_ARN": {
+                        "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${KeyParameterName}"
+                      }
+                    },
+                    "ForAnyValue:StringEquals": {
+                      "kms:ResourceAliases": [
+                        "alias/aws/ssm"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetObject"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "${BronzeBucket.Arn}/bronze/*"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:PutObject"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "${BronzeBucket.Arn}/bronze/raw/*"
+                    },
+                    {
+                      "Fn::Sub": "${BronzeBucket.Arn}/bronze/captures/*"
+                    }
+                  ],
+                  "Condition": {
+                    "StringEquals": {
+                      "s3:x-amz-server-side-encryption": "AES256"
+                    },
+                    "Null": {
+                      "s3:if-none-match": "false"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "RoleName": {
+          "Fn::Sub": "${ResourcePrefix}-${EnvironmentName}-worker-runtime"
+        },
+        "PermissionsBoundary": {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${ResourcePrefix}-${EnvironmentName}-WorkerBoundary"
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "SyntheticRole": {
+      "Type": "AWS::IAM::Role",
+      "Condition": "Sydney",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "runtime-only",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-${EnvironmentName}-synthetic:log-stream:*"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "RoleName": {
+          "Fn::Sub": "${ResourcePrefix}-${EnvironmentName}-synthetic-runtime"
+        },
+        "PermissionsBoundary": {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${ResourcePrefix}-${EnvironmentName}-SyntheticBoundary"
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "DispatcherFunction": {
+      "Type": "AWS::Serverless::Function",
+      "Condition": "Sydney",
+      "Properties": {
+        "FunctionName": {
+          "Fn::Sub": "${ResourcePrefix}-${EnvironmentName}-dispatcher"
+        },
+        "Runtime": "python3.11",
+        "Architectures": [
+          "x86_64"
+        ],
+        "CodeUri": "../../build/bronze/x86_64/collector.zip",
+        "Handler": "data_collection.cloud.runtime.dispatcher_handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "DispatcherRole",
+            "Arn"
+          ]
+        },
+        "MemorySize": 128,
+        "Timeout": {
+          "Ref": "DispatcherTimeout"
+        },
+        "LoggingConfig": {
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "DispatcherLogGroup"
+          },
+          "ApplicationLogLevel": "INFO",
+          "SystemLogLevel": "INFO"
+        },
+        "Tags": {
+          "Project": "Hopwise",
+          "Environment": {
+            "Ref": "EnvironmentName"
+          }
+        },
+        "Environment": {
+          "Variables": {
+            "BRONZE_ENABLED": {
+              "Fn::If": [
+                "Collect",
+                "true",
+                "false"
+              ]
+            },
+            "BRONZE_BUCKET": {
+              "Ref": "BronzeBucket"
+            },
+            "BRONZE_TABLE": {
+              "Ref": "CoordinationTable"
+            },
+            "BRONZE_QUEUE_URL": {
+              "Ref": "CollectionQueue"
+            },
+            "BRONZE_PARAMETER": {
+              "Ref": "KeyParameterName"
+            },
+            "BRONZE_STATIC_FEED_ID": {
+              "Ref": "StaticFeedId"
+            },
+            "BRONZE_MAPPING_SHA256": {
+              "Ref": "MappingSha256"
+            },
+            "BRONZE_STATIC_MANIFEST_SHA256": {
+              "Ref": "StaticManifestSha256"
+            },
+            "BRONZE_INTERVAL_SECONDS": "30"
+          }
+        }
+      }
+    },
+    "WorkerFunction": {
+      "Type": "AWS::Serverless::Function",
+      "Condition": "Sydney",
+      "Properties": {
+        "FunctionName": {
+          "Fn::Sub": "${ResourcePrefix}-${EnvironmentName}-worker"
+        },
+        "Runtime": "python3.11",
+        "Architectures": [
+          "x86_64"
+        ],
+        "CodeUri": "../../build/bronze/x86_64/collector.zip",
+        "Handler": "data_collection.cloud.runtime.worker_handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "WorkerRole",
+            "Arn"
+          ]
+        },
+        "MemorySize": {
+          "Ref": "WorkerMemory"
+        },
+        "Timeout": {
+          "Ref": "WorkerTimeout"
+        },
+        "LoggingConfig": {
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "WorkerLogGroup"
+          },
+          "ApplicationLogLevel": "INFO",
+          "SystemLogLevel": "INFO"
+        },
+        "Tags": {
+          "Project": "Hopwise",
+          "Environment": {
+            "Ref": "EnvironmentName"
+          }
+        },
+        "Environment": {
+          "Variables": {
+            "BRONZE_ENABLED": {
+              "Fn::If": [
+                "Collect",
+                "true",
+                "false"
+              ]
+            },
+            "BRONZE_BUCKET": {
+              "Ref": "BronzeBucket"
+            },
+            "BRONZE_TABLE": {
+              "Ref": "CoordinationTable"
+            },
+            "BRONZE_QUEUE_URL": {
+              "Ref": "CollectionQueue"
+            },
+            "BRONZE_PARAMETER": {
+              "Ref": "KeyParameterName"
+            },
+            "BRONZE_STATIC_FEED_ID": {
+              "Ref": "StaticFeedId"
+            },
+            "BRONZE_MAPPING_SHA256": {
+              "Ref": "MappingSha256"
+            },
+            "BRONZE_STATIC_MANIFEST_SHA256": {
+              "Ref": "StaticManifestSha256"
+            },
+            "BRONZE_INTERVAL_SECONDS": "30"
+          }
+        }
+      }
+    },
+    "SyntheticFunction": {
+      "Type": "AWS::Serverless::Function",
+      "Condition": "Sydney",
+      "Properties": {
+        "FunctionName": {
+          "Fn::Sub": "${ResourcePrefix}-${EnvironmentName}-synthetic"
+        },
+        "Runtime": "python3.11",
+        "Architectures": [
+          "x86_64"
+        ],
+        "CodeUri": "../../build/bronze/x86_64/collector.zip",
+        "Handler": "data_collection.deployment.synthetic.handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "SyntheticRole",
+            "Arn"
+          ]
+        },
+        "MemorySize": {
+          "Ref": "WorkerMemory"
+        },
+        "Timeout": {
+          "Ref": "WorkerTimeout"
+        },
+        "LoggingConfig": {
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "SyntheticLogGroup"
+          },
+          "ApplicationLogLevel": "INFO",
+          "SystemLogLevel": "INFO"
+        },
+        "Tags": {
+          "Project": "Hopwise",
+          "Environment": {
+            "Ref": "EnvironmentName"
+          }
+        }
+      }
+    },
+    "DispatcherAsyncConfig": {
+      "Type": "AWS::Lambda::EventInvokeConfig",
+      "Condition": "Sydney",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "DispatcherFunction"
+        },
+        "Qualifier": "$LATEST",
+        "MaximumRetryAttempts": 0,
+        "MaximumEventAgeInSeconds": 60
+      }
+    },
+    "WorkerQueueMapping": {
+      "Type": "AWS::Lambda::EventSourceMapping",
+      "Condition": "Sydney",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "WorkerFunction"
+        },
+        "EventSourceArn": {
+          "Fn::GetAtt": [
+            "CollectionQueue",
+            "Arn"
+          ]
+        },
+        "Enabled": {
+          "Fn::If": [
+            "Consume",
+            true,
+            false
+          ]
+        },
+        "BatchSize": 1,
+        "MaximumBatchingWindowInSeconds": 0,
+        "ScalingConfig": {
+          "MaximumConcurrency": 2
+        },
+        "FunctionResponseTypes": [
+          "ReportBatchItemFailures"
+        ]
+      }
+    },
+    "ScheduleGroup": {
+      "Type": "AWS::Scheduler::ScheduleGroup",
+      "Condition": "Sydney",
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "${ResourcePrefix}-${EnvironmentName}-collection"
+        }
+      }
+    },
+    "SchedulerRole": {
+      "Type": "AWS::IAM::Role",
+      "Condition": "Sydney",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "scheduler.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  },
+                  "aws:SourceArn": {
+                    "Fn::GetAtt": [
+                      "ScheduleGroup",
+                      "Arn"
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "invoke-dispatcher",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "lambda:InvokeFunction"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "DispatcherFunction",
+                      "Arn"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "RoleName": {
+          "Fn::Sub": "${ResourcePrefix}-${EnvironmentName}-scheduler-runtime"
+        },
+        "PermissionsBoundary": {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${ResourcePrefix}-${EnvironmentName}-SchedulerBoundary"
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "CollectionSchedule": {
+      "Type": "AWS::Scheduler::Schedule",
+      "Condition": "Sydney",
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "${ResourcePrefix}-${EnvironmentName}-minute"
+        },
+        "GroupName": {
+          "Ref": "ScheduleGroup"
+        },
+        "ScheduleExpression": "cron(* * * * ? *)",
+        "ScheduleExpressionTimezone": "UTC",
+        "FlexibleTimeWindow": {
+          "Mode": "OFF"
+        },
+        "State": {
+          "Fn::If": [
+            "Schedule",
+            "ENABLED",
+            "DISABLED"
+          ]
+        },
+        "StartDate": {
+          "Fn::If": [
+            "HasWindow",
+            {
+              "Ref": "BenchmarkStartUtc"
+            },
+            {
+              "Ref": "AWS::NoValue"
+            }
+          ]
+        },
+        "EndDate": {
+          "Fn::If": [
+            "HasWindow",
+            {
+              "Ref": "BenchmarkEndUtc"
+            },
+            {
+              "Ref": "AWS::NoValue"
+            }
+          ]
+        },
+        "Target": {
+          "Arn": {
+            "Fn::GetAtt": [
+              "DispatcherFunction",
+              "Arn"
+            ]
+          },
+          "RoleArn": {
+            "Fn::GetAtt": [
+              "SchedulerRole",
+              "Arn"
+            ]
+          },
+          "Input": "{\"scheduled_time\":\"<aws.scheduler.scheduled-time>\"}",
+          "RetryPolicy": {
+            "MaximumEventAgeInSeconds": 60,
+            "MaximumRetryAttempts": 0
+          }
+        }
+      }
+    },
+    "WorkerErrors": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Condition": "Sydney",
+      "Properties": {
+        "AlarmDescription": "Native activity/error signal only; inspect capture status logs for controlled failures.",
+        "Namespace": "AWS/Lambda",
+        "MetricName": "Errors",
+        "Dimensions": [
+          {
+            "Name": "FunctionName",
+            "Value": {
+              "Ref": "WorkerFunction"
+            }
+          }
+        ],
+        "Statistic": "Sum",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "notBreaching",
+        "ActionsEnabled": {
+          "Fn::If": [
+            "Consume",
+            true,
+            false
+          ]
+        },
+        "AlarmActions": {
+          "Fn::If": [
+            "Notify",
+            [
+              {
+                "Ref": "AlarmTopicArn"
+              }
+            ],
+            []
+          ]
+        },
+        "AlarmName": {
+          "Fn::Sub": "${ResourcePrefix}-${EnvironmentName}-worker-errors"
+        }
+      }
+    },
+    "MissingWorkerInvocations": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Condition": "Sydney",
+      "Properties": {
+        "AlarmDescription": "Native activity/error signal only; inspect capture status logs for controlled failures.",
+        "Namespace": "AWS/Lambda",
+        "MetricName": "Invocations",
+        "Dimensions": [
+          {
+            "Name": "FunctionName",
+            "Value": {
+              "Ref": "WorkerFunction"
+            }
+          }
+        ],
+        "Statistic": "Sum",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "LessThanThreshold",
+        "TreatMissingData": {
+          "Fn::If": [
+            "Consume",
+            "breaching",
+            "notBreaching"
+          ]
+        },
+        "ActionsEnabled": {
+          "Fn::If": [
+            "Consume",
+            true,
+            false
+          ]
+        },
+        "AlarmActions": {
+          "Fn::If": [
+            "Notify",
+            [
+              {
+                "Ref": "AlarmTopicArn"
+              }
+            ],
+            []
+          ]
+        },
+        "AlarmName": {
+          "Fn::Sub": "${ResourcePrefix}-${EnvironmentName}-worker-missing"
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "BronzeBucket": {
+      "Condition": "Sydney",
+      "Value": {
+        "Ref": "BronzeBucket"
+      }
+    },
+    "CoordinationTable": {
+      "Condition": "Sydney",
+      "Value": {
+        "Ref": "CoordinationTable"
+      }
+    },
+    "CollectionQueueUrl": {
+      "Condition": "Sydney",
+      "Value": {
+        "Ref": "CollectionQueue"
+      }
+    },
+    "WorkerFunction": {
+      "Condition": "Sydney",
+      "Value": {
+        "Ref": "WorkerFunction"
+      }
+    },
+    "DispatcherFunction": {
+      "Condition": "Sydney",
+      "Value": {
+        "Ref": "DispatcherFunction"
+      }
+    },
+    "SyntheticFunction": {
+      "Condition": "Sydney",
+      "Value": {
+        "Ref": "SyntheticFunction"
+      }
+    },
+    "QueueMappingId": {
+      "Condition": "Sydney",
+      "Value": {
+        "Ref": "WorkerQueueMapping"
+      }
+    },
+    "ScheduleName": {
+      "Condition": "Sydney",
+      "Value": {
+        "Ref": "CollectionSchedule"
+      }
+    },
+    "ScheduleGroup": {
+      "Condition": "Sydney",
+      "Value": {
+        "Ref": "ScheduleGroup"
+      }
+    },
+    "EmergencyStopInitialState": {
+      "Value": "No control item exists initially: enabled=false by default. Initialize explicitly as disabled before enablement."
+    },
+    "RegionRequirement": {
+      "Value": "ap-southeast-2 only; all resources conditional on Sydney."
+    }
+  }
+}

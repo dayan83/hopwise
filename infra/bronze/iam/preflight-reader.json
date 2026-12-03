@@ -1,0 +1,94 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AccountConcurrency",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:GetAccountSettings"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "ap-southeast-2"
+        }
+      }
+    },
+    {
+      "Sid": "LambdaQuota",
+      "Effect": "Allow",
+      "Action": [
+        "servicequotas:GetServiceQuota"
+      ],
+      "Resource": "arn:aws:servicequotas:ap-southeast-2:ACCOUNT_ID:lambda/L-B99A9384"
+    },
+    {
+      "Sid": "StackRead",
+      "Effect": "Allow",
+      "Action": [
+        "cloudformation:DescribeStacks",
+        "cloudformation:DescribeStackEvents",
+        "cloudformation:DescribeStackResources",
+        "cloudformation:DescribeStackResource",
+        "cloudformation:ListStackResources",
+        "cloudformation:GetTemplate",
+        "cloudformation:DescribeChangeSet",
+        "cloudformation:ListChangeSets"
+      ],
+      "Resource": "arn:aws:cloudformation:ap-southeast-2:ACCOUNT_ID:stack/hopwise-bronze-research/*"
+    },
+    {
+      "Sid": "FunctionsRead",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:GetFunctionConfiguration",
+        "lambda:GetFunctionConcurrency"
+      ],
+      "Resource": [
+        "arn:aws:lambda:ap-southeast-2:ACCOUNT_ID:function:hopwise-research-dispatcher",
+        "arn:aws:lambda:ap-southeast-2:ACCOUNT_ID:function:hopwise-research-worker",
+        "arn:aws:lambda:ap-southeast-2:ACCOUNT_ID:function:hopwise-research-synthetic"
+      ]
+    },
+    {
+      "Sid": "TableRead",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:DescribeTable"
+      ],
+      "Resource": "arn:aws:dynamodb:ap-southeast-2:ACCOUNT_ID:table/hopwise-research-coordination"
+    },
+    {
+      "Sid": "BucketsRead",
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket",
+        "s3:GetBucketLocation"
+      ],
+      "Resource": [
+        "arn:aws:s3:::hopwise-research-ACCOUNT_ID-ap-southeast-2-bronze",
+        "arn:aws:s3:::hopwise-research-ACCOUNT_ID-ap-southeast-2-artifacts"
+      ]
+    },
+    {
+      "Sid": "QueueRead",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:GetQueueUrl",
+        "sqs:GetQueueAttributes"
+      ],
+      "Resource": [
+        "arn:aws:sqs:ap-southeast-2:ACCOUNT_ID:hopwise-research-slots",
+        "arn:aws:sqs:ap-southeast-2:ACCOUNT_ID:hopwise-research-dlq"
+      ]
+    },
+    {
+      "Sid": "ScheduleRead",
+      "Effect": "Allow",
+      "Action": [
+        "scheduler:GetSchedule"
+      ],
+      "Resource": "arn:aws:scheduler:ap-southeast-2:ACCOUNT_ID:schedule/hopwise-research-collection/hopwise-research-minute"
+    }
+  ]
+}

@@ -1,0 +1,276 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "BucketConfiguration",
+      "Effect": "Allow",
+      "Action": [
+        "s3:CreateBucket",
+        "s3:GetBucketLocation",
+        "s3:GetBucketAcl",
+        "s3:GetBucketPolicy",
+        "s3:PutBucketPolicy",
+        "s3:GetBucketPolicyStatus",
+        "s3:GetBucketPublicAccessBlock",
+        "s3:PutBucketPublicAccessBlock",
+        "s3:GetBucketOwnershipControls",
+        "s3:PutBucketOwnershipControls",
+        "s3:GetEncryptionConfiguration",
+        "s3:PutEncryptionConfiguration",
+        "s3:GetBucketVersioning",
+        "s3:PutBucketVersioning",
+        "s3:GetBucketTagging",
+        "s3:PutBucketTagging",
+        "s3:ListBucket",
+        "s3:GetAccelerateConfiguration",
+        "s3:GetLifecycleConfiguration",
+        "s3:GetAnalyticsConfiguration",
+        "s3:GetBucketCORS",
+        "s3:GetInventoryConfiguration",
+        "s3:GetBucketLogging",
+        "s3:GetMetricsConfiguration",
+        "s3:GetBucketNotification",
+        "s3:GetReplicationConfiguration",
+        "s3:GetBucketWebsite",
+        "s3:GetBucketObjectLockConfiguration",
+        "s3:ListTagsForResource",
+        "s3:GetBucketAbac",
+        "s3:GetIntelligentTieringConfiguration",
+        "s3:GetBucketMetadataTableConfiguration",
+        "s3:GetBucketDefaultStorageClass",
+        "s3:TagResource",
+        "s3:UntagResource"
+      ],
+      "Resource": "arn:aws:s3:::hopwise-research-ACCOUNT_ID-ap-southeast-2-bronze"
+    },
+    {
+      "Sid": "ReadVersionedCode",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:GetObjectVersion"
+      ],
+      "Resource": "arn:aws:s3:::hopwise-research-ACCOUNT_ID-ap-southeast-2-artifacts/hopwise/bronze/sha256/*"
+    },
+    {
+      "Sid": "RetainedTable",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:CreateTable",
+        "dynamodb:DescribeTable",
+        "dynamodb:UpdateTable",
+        "dynamodb:TagResource",
+        "dynamodb:UntagResource",
+        "dynamodb:ListTagsOfResource",
+        "dynamodb:DescribeContinuousBackups",
+        "dynamodb:DescribeTimeToLive",
+        "dynamodb:DescribeContributorInsights",
+        "dynamodb:DescribeKinesisStreamingDestination",
+        "dynamodb:GetResourcePolicy"
+      ],
+      "Resource": "arn:aws:dynamodb:ap-southeast-2:ACCOUNT_ID:table/hopwise-research-coordination"
+    },
+    {
+      "Sid": "RetainedQueues",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:CreateQueue",
+        "sqs:GetQueueUrl",
+        "sqs:GetQueueAttributes",
+        "sqs:SetQueueAttributes",
+        "sqs:TagQueue",
+        "sqs:UntagQueue",
+        "sqs:ListQueueTags"
+      ],
+      "Resource": [
+        "arn:aws:sqs:ap-southeast-2:ACCOUNT_ID:hopwise-research-slots",
+        "arn:aws:sqs:ap-southeast-2:ACCOUNT_ID:hopwise-research-dlq"
+      ]
+    },
+    {
+      "Sid": "NamedFunctions",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:CreateFunction",
+        "lambda:GetFunction",
+        "lambda:GetFunctionConfiguration",
+        "lambda:UpdateFunctionCode",
+        "lambda:UpdateFunctionConfiguration",
+        "lambda:DeleteFunction",
+        "lambda:ListTags",
+        "lambda:TagResource",
+        "lambda:UntagResource",
+        "lambda:GetFunctionConcurrency",
+        "lambda:DeleteFunctionConcurrency",
+        "lambda:PutFunctionEventInvokeConfig",
+        "lambda:GetFunctionEventInvokeConfig",
+        "lambda:DeleteFunctionEventInvokeConfig",
+        "lambda:GetFunctionCodeSigningConfig",
+        "lambda:GetFunctionRecursionConfig",
+        "lambda:GetRuntimeManagementConfig",
+        "lambda:GetFunctionScalingConfig"
+      ],
+      "Resource": [
+        "arn:aws:lambda:ap-southeast-2:ACCOUNT_ID:function:hopwise-research-dispatcher",
+        "arn:aws:lambda:ap-southeast-2:ACCOUNT_ID:function:hopwise-research-worker",
+        "arn:aws:lambda:ap-southeast-2:ACCOUNT_ID:function:hopwise-research-synthetic"
+      ]
+    },
+    {
+      "Sid": "CreateOnlyWorkerMapping",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:CreateEventSourceMapping"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ArnEquals": {
+          "lambda:FunctionArn": "arn:aws:lambda:ap-southeast-2:ACCOUNT_ID:function:hopwise-research-worker"
+        }
+      }
+    },
+    {
+      "Sid": "ManageOnlyWorkerMapping",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:GetEventSourceMapping",
+        "lambda:UpdateEventSourceMapping",
+        "lambda:DeleteEventSourceMapping"
+      ],
+      "Resource": "arn:aws:lambda:ap-southeast-2:ACCOUNT_ID:event-source-mapping:*",
+      "Condition": {
+        "ArnEquals": {
+          "lambda:FunctionArn": "arn:aws:lambda:ap-southeast-2:ACCOUNT_ID:function:hopwise-research-worker"
+        }
+      }
+    },
+    {
+      "Sid": "MappingTags",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:ListTags",
+        "lambda:TagResource",
+        "lambda:UntagResource"
+      ],
+      "Resource": "arn:aws:lambda:ap-southeast-2:ACCOUNT_ID:event-source-mapping:*"
+    },
+    {
+      "Sid": "NamedLogs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup",
+        "logs:PutRetentionPolicy",
+        "logs:DeleteRetentionPolicy",
+        "logs:DescribeLogStreams",
+        "logs:ListTagsForResource",
+        "logs:TagResource",
+        "logs:UntagResource"
+      ],
+      "Resource": [
+        "arn:aws:logs:ap-southeast-2:ACCOUNT_ID:log-group:/aws/lambda/hopwise-research-dispatcher:*",
+        "arn:aws:logs:ap-southeast-2:ACCOUNT_ID:log-group:/aws/lambda/hopwise-research-worker:*",
+        "arn:aws:logs:ap-southeast-2:ACCOUNT_ID:log-group:/aws/lambda/hopwise-research-synthetic:*",
+        "arn:aws:logs:ap-southeast-2:ACCOUNT_ID:log-group:/aws/lambda/hopwise-research-dispatcher",
+        "arn:aws:logs:ap-southeast-2:ACCOUNT_ID:log-group:/aws/lambda/hopwise-research-worker",
+        "arn:aws:logs:ap-southeast-2:ACCOUNT_ID:log-group:/aws/lambda/hopwise-research-synthetic"
+      ]
+    },
+    {
+      "Sid": "LogGroupReadListing",
+      "Effect": "Allow",
+      "Action": [
+        "logs:DescribeLogGroups"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "ap-southeast-2"
+        }
+      }
+    },
+    {
+      "Sid": "NamedSchedule",
+      "Effect": "Allow",
+      "Action": [
+        "scheduler:CreateSchedule",
+        "scheduler:GetSchedule",
+        "scheduler:UpdateSchedule",
+        "scheduler:DeleteSchedule"
+      ],
+      "Resource": "arn:aws:scheduler:ap-southeast-2:ACCOUNT_ID:schedule/hopwise-research-collection/hopwise-research-minute"
+    },
+    {
+      "Sid": "NamedScheduleGroup",
+      "Effect": "Allow",
+      "Action": [
+        "scheduler:CreateScheduleGroup",
+        "scheduler:GetScheduleGroup",
+        "scheduler:DeleteScheduleGroup",
+        "scheduler:ListTagsForResource",
+        "scheduler:TagResource",
+        "scheduler:UntagResource"
+      ],
+      "Resource": "arn:aws:scheduler:ap-southeast-2:ACCOUNT_ID:schedule-group/hopwise-research-collection"
+    },
+    {
+      "Sid": "TwoNativeAlarms",
+      "Effect": "Allow",
+      "Action": [
+        "cloudwatch:PutMetricAlarm",
+        "cloudwatch:DescribeAlarms",
+        "cloudwatch:DeleteAlarms",
+        "cloudwatch:ListTagsForResource",
+        "cloudwatch:TagResource",
+        "cloudwatch:UntagResource"
+      ],
+      "Resource": [
+        "arn:aws:cloudwatch:ap-southeast-2:ACCOUNT_ID:alarm:hopwise-research-worker-errors",
+        "arn:aws:cloudwatch:ap-southeast-2:ACCOUNT_ID:alarm:hopwise-research-worker-missing"
+      ]
+    },
+    {
+      "Sid": "AllowReviewedSydneySAMTransform",
+      "Effect": "Allow",
+      "Action": [
+        "cloudformation:CreateChangeSet"
+      ],
+      "Resource": "arn:aws:cloudformation:ap-southeast-2:aws:transform/Serverless-2016-10-31"
+    },
+    {
+      "Sid": "ReadNamedLogDataProtectionPolicy",
+      "Effect": "Allow",
+      "Action": [
+        "logs:GetDataProtectionPolicy"
+      ],
+      "Resource": [
+        "arn:aws:logs:ap-southeast-2:ACCOUNT_ID:log-group:/aws/lambda/hopwise-research-dispatcher:*",
+        "arn:aws:logs:ap-southeast-2:ACCOUNT_ID:log-group:/aws/lambda/hopwise-research-worker:*",
+        "arn:aws:logs:ap-southeast-2:ACCOUNT_ID:log-group:/aws/lambda/hopwise-research-synthetic:*"
+      ]
+    },
+    {
+      "Sid": "ReadSydneyLogPolicyMetadata",
+      "Effect": "Allow",
+      "Action": [
+        "logs:DescribeIndexPolicies",
+        "logs:DescribeResourcePolicies"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "ap-southeast-2"
+        }
+      }
+    },
+    {
+      "Sid": "DispatcherLatestAsyncCreateReadDelete",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:PutFunctionEventInvokeConfig",
+        "lambda:GetFunctionEventInvokeConfig",
+        "lambda:DeleteFunctionEventInvokeConfig"
+      ],
+      "Resource": "arn:aws:lambda:ap-southeast-2:ACCOUNT_ID:function:hopwise-research-dispatcher:$LATEST"
+    }
+  ]
+}

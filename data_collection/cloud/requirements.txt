@@ -1,0 +1,8 @@
+# Original 21B.2 minimal dependency list, retained for reference.
+# Deployment uses infra/bronze/requirements.lock: all transitive dependencies,
+# including boto3/botocore, are pinned and hashed for Linux CPython 3.11.
+# Do not deploy this incomplete list or package the project virtualenv.
+httpx==0.28.1
+pydantic==2.14.3
+gtfs-realtime-bindings==2.2.0
+protobuf==7.36.2

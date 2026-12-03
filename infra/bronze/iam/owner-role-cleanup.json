@@ -1,0 +1,23 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "OwnerOnlyRetiredRoles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetRole",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies",
+        "iam:DeleteRolePolicy",
+        "iam:DeleteRolePermissionsBoundary",
+        "iam:DeleteRole"
+      ],
+      "Resource": [
+        "arn:aws:iam::ACCOUNT_ID:role/hopwise-research-dispatcher-runtime",
+        "arn:aws:iam::ACCOUNT_ID:role/hopwise-research-worker-runtime",
+        "arn:aws:iam::ACCOUNT_ID:role/hopwise-research-synthetic-runtime",
+        "arn:aws:iam::ACCOUNT_ID:role/hopwise-research-scheduler-runtime"
+      ]
+    }
+  ]
+}

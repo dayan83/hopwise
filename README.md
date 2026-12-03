@@ -15,11 +15,13 @@ logic also works without an LLM.
 
 ## Current status
 
-**Local project snapshot: 29 November 2026.**
+**Project snapshot: 4 December 2026.** Deployment milestones below are dated
+evidence, not a live service-status indicator.
 
 | Area | Evidence |
 | --- | --- |
-| Automated verification | **1,843 offline tests passed** in the latest local full-suite run, including departure-time windows, conversation continuity, compact passenger boards and existing release-safety safeguards |
+| Automated verification | Offline tests cover the assistant, synthetic GTFS collection, infrastructure invariants and deployment preparation; paid providers are mocked |
+| AWS historical collection | Bronze collector deployed and live-validated in Sydney; two 10-minute benchmarks each archived 19/20 paired cycles with 38 successful feed requests; a finite 24-hour horizon was activated and verified on 3 December |
 | Agent evaluation | **14 single-turn golden cases**, dataset **v0.3.0**, with a fully reviewed real-LLM baseline |
 | Conversation continuity | Origin/destination/count follow-ups; validated Melbourne departure-time windows now retain context and retime PTV searches, with offline coverage |
 | Multi-turn evaluation | Five scripted offline scenarios covering eight turns, including reset and session-isolation checks |
@@ -32,8 +34,48 @@ logic also works without an LLM.
 | Structured departure display | Per-turn immutable snapshots render directly as cards without duplicate narratives; compact dated headers, uncertainty and important notices stay visible |
 | Train direction labels | Verified cityward/outbound descriptions reuse fetched stop evidence; ordinary or uncertain cases use familiar advertised service names, with attribution for central-city destinations; no extra requests or City Loop classification |
 
-This is a working local prototype. The single-turn benchmark does not establish
-multi-turn answer quality or production readiness.
+The passenger assistant remains a prototype. The collector is a separate research
+workload; successful bounded tests do not establish production reliability or
+general model accuracy.
+
+## Historical train-data collection
+
+A standalone collector captures Transport Victoria GTFS-Realtime Trip Updates and
+Vehicle Positions, with reviewed static-GTFS provenance for the Belgrave/Lilydale
+pilot. It does not call OpenAI or run inside Streamlit.
+
+- **AWS Bronze:** compressed original protobuf snapshots and immutable manifests
+  in private S3; Scheduler, SQS and short-lived Lambda workers target 30-second
+  sampling. DynamoDB keeps permanent slot claims, attempt receipts, a global
+  lease, rate gate and persistent stop controls.
+- **Safety and reproducibility:** versioned SAM/CloudFormation and account-independent
+  IAM templates, hash-locked deployment dependencies, content-addressed artifacts,
+  disabled deployment defaults and separately approved finite collection windows.
+- **Live evidence:** the corrected dispatcher configuration is 30 seconds / 128 MB.
+  The confirmation's active cold handler took 10.101 seconds, leaving 19.899 seconds
+  of timeout headroom. All 38 capture references reconciled to 37 verified raw
+  objects; identical content was deduplicated rather than discarded.
+- **Scope:** local SQLite supports debugging; Silver/Gold pipelines and model
+  training are future work. Predictions are not observed station outcomes, stale
+  vehicle measurements remain visible, and occupancy fields were absent in the
+  reviewed samples.
+
+The initial 24-hour horizon was confirmed active on **3 December 2026** and was
+scheduled to stop new dispatches on **4 December 2026 at 12:15:59 UTC**, with
+bounded in-flight grace. This records the verified activation; consult owner
+health checks for current state. No indefinite collection is implied.
+
+Try the synthetic collector without credentials or network calls:
+
+```sh
+uv run --offline --frozen python -m data_collection.collect --dry-run
+uv run --offline --frozen python -m data_collection.deployment.validate
+```
+
+See the [collector guide](docs/data_collection.md), [AWS design](docs/data_collection_aws.md)
+and [current deployment and operations guide](docs/data_collection_operations.md).
+Builds, private account-specific configuration, captures and execution evidence
+remain local and Git-ignored.
 
 ## What it does
 
@@ -61,7 +103,8 @@ The same API client and service layer support the UI, CLI, agent and evaluations
 
 The tools are `search_stations(query)`,
 `get_departures_with_disruptions(stop_id, limit)` and
-`get_departures_to_destination(origin_stop_id, destination_stop_id, limit)`.
+`get_departures_to_destination(origin_stop_id, destination_stop_id, limit)`, plus
+`get_line_disruptions(line_name)` for train-line notices.
 Both destination-query IDs must come from unambiguous searches in the current
 turn; result limits are validated from 1 to 10. The orchestration
 allows at most five sequential tool-call rounds and returns controlled errors.
@@ -237,7 +280,7 @@ For example:
 
 | Turn | Question | Retrieval behaviour |
 | --- | --- | --- |
-| 1 | What are the next trains from Richmond? | Resolve Richmond and request up to five fresh departures |
+| 1 | What are the next trains from Richmond? | Resolve Richmond and request up to three fresh departures |
 | 2 | What about just the next two? | Validate Richmond again and request up to two fresh departures |
 | 3 | And from Flinders Street instead? | Resolve Flinders Street, keeping the count of two, and fetch fresh departures |
 
@@ -364,6 +407,8 @@ Provenance: reviewed run `20261124T053840Z_6e246e64de05`; newer passenger-wordin
 | [conversation.py](conversation.py) | Caller-owned origin/destination/count preferences and fresh-turn instructions |
 | [streamlit_app.py](streamlit_app.py) / [ask_hopwise.py](ask_hopwise.py) | UI and terminal entry points |
 | [evals/](evals/) | Golden dataset, fixtures, transport, runner and offline checks |
+| [data_collection/](data_collection/) | Independent GTFS collection, raw Bronze storage, offline preparation and operational helpers |
+| [infra/bronze/](infra/bronze/) | Reusable SAM/CloudFormation, placeholder IAM policies, synthetic events and hashed dependency lock |
 | [tests/](tests/) | Offline unit, integration and UI tests |
 | [docs/](docs/) | Architecture, evaluation methodology and historical baseline evidence |
 
@@ -380,8 +425,9 @@ Stopping-pattern verification and bounded destination-aware departure retrieval
 are available in the Python service layer.
 Destination-specific questions now use an agent tool, including through the
 existing chat entry point, with session-scoped origin/destination preferences.
-No dedicated destination UI has been added. Destination queries and continuity
-are tested offline; their real-model answer quality has not yet been evaluated.
+No dedicated destination selector has been added. Destination queries and
+continuity have scripted tests and a reviewed saved real-model baseline; those
+small datasets do not establish general answer accuracy.
 
 For a manual live PTV contract check, run `uv run python smoke_stopping_pattern.py --live`
 with the existing PTV `.env` configuration. This requires explicit opt-in and

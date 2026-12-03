@@ -1,0 +1,199 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AccountConcurrency",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:GetAccountSettings"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "ap-southeast-2"
+        }
+      }
+    },
+    {
+      "Sid": "LambdaQuota",
+      "Effect": "Allow",
+      "Action": [
+        "servicequotas:GetServiceQuota"
+      ],
+      "Resource": "arn:aws:servicequotas:ap-southeast-2:ACCOUNT_ID:lambda/L-B99A9384"
+    },
+    {
+      "Sid": "StackRead",
+      "Effect": "Allow",
+      "Action": [
+        "cloudformation:DescribeStacks",
+        "cloudformation:DescribeStackEvents",
+        "cloudformation:DescribeStackResources",
+        "cloudformation:DescribeStackResource",
+        "cloudformation:ListStackResources",
+        "cloudformation:GetTemplate",
+        "cloudformation:DescribeChangeSet",
+        "cloudformation:ListChangeSets"
+      ],
+      "Resource": "arn:aws:cloudformation:ap-southeast-2:ACCOUNT_ID:stack/hopwise-bronze-research/*"
+    },
+    {
+      "Sid": "FunctionsRead",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:GetFunctionConfiguration",
+        "lambda:GetFunctionConcurrency"
+      ],
+      "Resource": [
+        "arn:aws:lambda:ap-southeast-2:ACCOUNT_ID:function:hopwise-research-dispatcher",
+        "arn:aws:lambda:ap-southeast-2:ACCOUNT_ID:function:hopwise-research-worker",
+        "arn:aws:lambda:ap-southeast-2:ACCOUNT_ID:function:hopwise-research-synthetic"
+      ]
+    },
+    {
+      "Sid": "TableRead",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:DescribeTable"
+      ],
+      "Resource": "arn:aws:dynamodb:ap-southeast-2:ACCOUNT_ID:table/hopwise-research-coordination"
+    },
+    {
+      "Sid": "BucketsRead",
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket",
+        "s3:GetBucketLocation"
+      ],
+      "Resource": [
+        "arn:aws:s3:::hopwise-research-ACCOUNT_ID-ap-southeast-2-bronze",
+        "arn:aws:s3:::hopwise-research-ACCOUNT_ID-ap-southeast-2-artifacts"
+      ]
+    },
+    {
+      "Sid": "QueueRead",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:GetQueueUrl",
+        "sqs:GetQueueAttributes"
+      ],
+      "Resource": [
+        "arn:aws:sqs:ap-southeast-2:ACCOUNT_ID:hopwise-research-slots",
+        "arn:aws:sqs:ap-southeast-2:ACCOUNT_ID:hopwise-research-dlq"
+      ]
+    },
+    {
+      "Sid": "ScheduleRead",
+      "Effect": "Allow",
+      "Action": [
+        "scheduler:GetSchedule"
+      ],
+      "Resource": "arn:aws:scheduler:ap-southeast-2:ACCOUNT_ID:schedule/hopwise-research-collection/hopwise-research-minute"
+    },
+    {
+      "Sid": "PrepareNamedStackChanges",
+      "Effect": "Allow",
+      "Action": [
+        "cloudformation:CreateChangeSet"
+      ],
+      "Resource": "arn:aws:cloudformation:ap-southeast-2:ACCOUNT_ID:stack/hopwise-bronze-research/*",
+      "Condition": {
+        "ArnEquals": {
+          "cloudformation:RoleArn": "arn:aws:iam::ACCOUNT_ID:role/hopwise-research-cloudformation"
+        }
+      }
+    },
+    {
+      "Sid": "PassOnlyCloudFormationRole",
+      "Effect": "Allow",
+      "Action": [
+        "iam:PassRole"
+      ],
+      "Resource": "arn:aws:iam::ACCOUNT_ID:role/hopwise-research-cloudformation",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "cloudformation.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "ReadImmutableArtifact",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:GetObjectVersion"
+      ],
+      "Resource": "arn:aws:s3:::hopwise-research-ACCOUNT_ID-ap-southeast-2-artifacts/hopwise/bronze/sha256/*"
+    },
+    {
+      "Sid": "CreateImmutableArtifact",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject"
+      ],
+      "Resource": "arn:aws:s3:::hopwise-research-ACCOUNT_ID-ap-southeast-2-artifacts/hopwise/bronze/sha256/*",
+      "Condition": {
+        "StringEquals": {
+          "s3:x-amz-server-side-encryption": "AES256",
+          "s3:if-none-match": "*"
+        }
+      }
+    },
+    {
+      "Sid": "NoDirectIAMChanges",
+      "Effect": "Deny",
+      "Action": [
+        "iam:CreateUser",
+        "iam:CreateRole",
+        "iam:CreatePolicy",
+        "iam:CreatePolicyVersion",
+        "iam:SetDefaultPolicyVersion",
+        "iam:DeletePolicy",
+        "iam:DeletePolicyVersion",
+        "iam:AttachUserPolicy",
+        "iam:DetachUserPolicy",
+        "iam:PutUserPolicy",
+        "iam:DeleteUserPolicy",
+        "iam:AddUserToGroup",
+        "iam:PutUserPermissionsBoundary",
+        "iam:DeleteUserPermissionsBoundary",
+        "iam:AttachRolePolicy",
+        "iam:PutRolePolicy",
+        "iam:PutRolePermissionsBoundary",
+        "iam:DeleteRolePermissionsBoundary",
+        "iam:UpdateAssumeRolePolicy"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "NoAssumingServiceOrRuntimeRoles",
+      "Effect": "Deny",
+      "Action": [
+        "sts:AssumeRole"
+      ],
+      "Resource": [
+        "arn:aws:iam::ACCOUNT_ID:role/hopwise-research-cloudformation",
+        "arn:aws:iam::ACCOUNT_ID:role/hopwise-research-dispatcher-runtime",
+        "arn:aws:iam::ACCOUNT_ID:role/hopwise-research-worker-runtime",
+        "arn:aws:iam::ACCOUNT_ID:role/hopwise-research-synthetic-runtime",
+        "arn:aws:iam::ACCOUNT_ID:role/hopwise-research-scheduler-runtime"
+      ]
+    },
+    {
+      "Sid": "OwnerExecutionRequired",
+      "Effect": "Deny",
+      "Action": [
+        "cloudformation:ExecuteChangeSet",
+        "cloudformation:CreateStack",
+        "cloudformation:UpdateStack",
+        "cloudformation:DeleteStack",
+        "cloudformation:ContinueUpdateRollback",
+        "cloudformation:RollbackStack",
+        "cloudformation:CancelUpdateStack",
+        "cloudformation:SetStackPolicy",
+        "cloudformation:UpdateTerminationProtection"
+      ],
+      "Resource": "arn:aws:cloudformation:ap-southeast-2:ACCOUNT_ID:stack/hopwise-bronze-research/*"
+    }
+  ]
+}

@@ -5,12 +5,31 @@ build/
 dist/
 wheels/
 *.egg-info
+.aws-sam/
+/samconfig.toml
+/infra/bronze/samconfig.toml
+
+# Local AWS profiles, private key material and deployment archives.
+.aws/
+*.pem
+*.key
+*.p12
+*.pfx
+*.zip
+*.7z
+*.tar.gz
+# Deliberately authored synthetic archives may be reviewed as test fixtures.
+!tests/fixtures/**/*.zip
 
 # Local test reports and caches
 .pytest_cache/
 .coverage
 .coverage.*
 htmlcov/
+*.log
+*.tmp
+*.bak
+*~
 
 # Operating-system metadata
 .DS_Store
@@ -31,5 +50,22 @@ Thumbs.db
 
 # Sanitized local operational usage records (never release content).
 /logs/
+
+# Local historical collection, SQLite journals and raw feed captures.
+/local_data/
+/data_collection/local_data/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite*-journal
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.pb
+*.pb.gz
 
 /openai_usage_Screenshot 2026-11-30 113531.png
