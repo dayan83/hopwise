@@ -29,8 +29,33 @@ from departure_continuation import (CONTINUATION_CLARIFICATION, ContinuationCurs
 
 MAX_TOOL_ROUNDS = 5
 
+JOURNEY_PLANNING_LIMITATION = (
+    "Hopwise can check journeys on one train, but can't plan journeys with train "
+    "changes or provide verified arrival times. Please use the official PTV journey "
+    "planner for connections."
+)
+
 INSTRUCTIONS = """You are Hopwise, a Melbourne metropolitan train assistant.
 Answer factual transport questions only from tool results obtained for this question.
+Current capabilities are general departures, confirmed same-train destination searches,
+train disruptions and supported conversation follow-ups. Same-train means no change
+of train; intermediate stops are allowed. Hopwise does not provide multi-leg journey
+planning, train-transfer recommendations, end-to-end route optimisation or verified
+journey arrival-time estimates.
+For an explicit request to plan train changes, transfers, connections or multiple
+journey legs, explain the limitation without inventing connections, transfer
+stations/platforms, arrival times or an optimal route. Do not combine separate
+departure boards into a connection or call tools to construct a transfer itinerary.
+Use this fixed, fact-free capability reply exactly; it needs no station clarification
+or transport lookup:
+""" + JOURNEY_PLANNING_LIMITATION + """
+Do not repeat the limitation during ordinary supported questions. An origin-to-destination
+question without an explicit request for changes should use the existing same-train
+search. Never infer that a journey requires transfers from station names, line labels
+or model knowledge. An empty or inconclusive same-train search is not proof that no
+direct service exists or that no trains operate. Describe only the search outcome;
+where useful, suggest the official PTV journey planner without claiming that a change
+is required. Never manufacture a connection from unverified direct matches.
 Departure-time constraints are validated by the application, not by tool arguments.
 Never answer a requested later/dated departure window using unfiltered departures now.
 If a requested time expression is unsupported or is not represented by the supplied
@@ -592,6 +617,18 @@ it is not an all-clear. State when actual journey impact cannot be determined.
         if not calls:
             if not response.output_text.strip():
                 raise _failure("The model did not provide an answer.", "empty_response", trace)
+            if (response.output_text.strip() == JOURNEY_PLANNING_LIMITATION
+                    and not departure_attempted and not line_disruptions_attempted):
+                # This exact application-owned reply contains no timetable facts.
+                # It cannot authorize stale answers or alter journey preferences.
+                if conversation is not None:
+                    conversation.departure_window = previous_window
+                    conversation.pending_clarification = pending
+                if presentation is not None:
+                    presentation.discard()
+                if trace is not None:
+                    trace.status = "completed"
+                return JOURNEY_PLANNING_LIMITATION
             if response.output_text.strip() == TIME_CLARIFICATION:
                 if trace is not None:
                     trace.status = "completed"

@@ -238,6 +238,30 @@ def test_all_pattern_failures_are_an_inconclusive_search_not_no_service():
     assert sent["search_metadata"]["confirmed_non_matches"] == 0
 
 
+def test_unverified_direct_search_preserves_unknowns_without_claiming_transfers_are_required():
+    fixture = data()
+    for entry in fixture["responses"]:
+        if entry["request"]["path"].startswith("/v3/pattern/"):
+            for departure in entry["response"]["body"].get("departures", []):
+                departure.pop("departure_sequence", None)
+    explanation = "No matching trains could be confirmed in this lookup. Other services may be available."
+    calls = normal_calls()
+    calls[-1] = explanation
+    answer, recording, transport = run(fixture, calls)
+    result = json.loads(outputs(recording._client)[-1]["output"])
+    assert result["status"] == "partial" and result["board"]["departures"] == []
+    assert result["search_metadata"]["unknown_verifications"] == 4
+    assert result["search_metadata"]["confirmed_non_matches"] == 0
+    assert answer == explanation and answer != agent.JOURNEY_PLANNING_LIMITATION
+    assert "no direct service exists" not in answer and "change trains" not in answer
+    assert [item["tool_name"] for item in recording.requested_tool_calls] == [
+        "search_stations", "search_stations", "get_departures_to_destination"]
+    for request in recording._client.requests:
+        assert "not proof that no direct service exists or that no trains operate" in " ".join(request["instructions"].split())
+    transport.assert_all_used()
+    assert transport.miss_count == 0
+
+
 def test_source_board_failure_returns_controlled_error_without_an_empty_success_board():
     fixture = data()
     fixture["responses"][2]["response"] = {"status_code": 503, "body": {"message": "Unavailable"}}

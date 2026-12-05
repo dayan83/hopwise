@@ -16,6 +16,23 @@ is created. The approved initial cloud research **design target is 30 seconds**
 explicit foreground experiment remains offline by default. The approved 21A.3
 execution is recorded below; the earlier five-minute proposal is historical.
 
+## Versioned static timetable preservation (21B.5)
+
+The standalone [static GTFS archive](static_gtfs_archive.md) now preserves original
+ZIP bytes, content-addressed metropolitan members, provenance and append-only
+source observations under ignored `data_collection/local_data/static_gtfs/`.
+It supports offline import/list/verify and an explicitly enabled, bounded public
+static download with conditional retrieval. It does not change the live collector,
+its registry, runtime, infrastructure or collection cadence.
+
+The earlier `8c5c477b2046…` archive and current `20471d23f822…` archive are both
+preserved. Their service envelopes differ, and exact trip IDs can be shared while
+calendar compatibility changes. The bounded offline six-capture comparison found
+533 of 548 unique IDs in both versions, but 326 entity-level version matches remain
+ambiguous. Calendar coverage is not proof of the version in use; the old registry
+reference remains unchanged. See the linked guide for exact hashes, current/old
+counts, missing provenance, commands, matching strategy and 79 focused offline checks.
+
 ## 21B.3B account preflight and IAM review
 
 Read-only AWS checks verified profile `hopwise`, IAM user `hopwise-developer`

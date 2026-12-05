@@ -25,6 +25,10 @@ from streamlit_diagnostics import (CAPTURES_KEY, SELECTION_KEY, capture_snapshot
 CHAT_PLACEHOLDER = "Ask about your train journey..."
 EXAMPLES = ('Examples: "Next train from Flinders Street to Blackburn?" · '
             '"Any disruptions on the Belgrave line?"')
+CAPABILITY_NOTE = (
+    "Hopwise currently supports journeys on one train. Planning train changes "
+    "and verifying journey arrival times aren't available yet."
+)
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 BRANDING_ALT = "Hopwise — Your guide to trains in Melbourne. Blue and green train illustration."
 
@@ -131,6 +135,7 @@ def _show_ai_assistant():
         with st.container():
             prompt = st.chat_input(CHAT_PLACEHOLDER, key="hopwise_chat_input")
             st.caption(EXAMPLES)
+            st.caption(CAPABILITY_NOTE)
     else:
         # At the page root, the same keyed widget is natively bottom-pinned.
         prompt = st.chat_input(CHAT_PLACEHOLDER, key="hopwise_chat_input")

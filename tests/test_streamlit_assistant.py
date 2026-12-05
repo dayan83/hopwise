@@ -73,9 +73,13 @@ def test_empty_page_has_inline_input_and_only_informational_examples(assistant, 
     assert chat.proto.placeholder == "Ask about your train journey..."
     assert not chat.proto.is_auto_positioned_at_bottom
     assert chat in application.main.get("chat_input")
-    assert len(application.main.caption) == 2  # Examples plus source/disclosure footer.
+    assert len(application.main.caption) == 3  # Examples, capability note, source/disclosure footer.
     assert "Flinders Street to Blackburn?" in application.main.caption[0].value
     assert "Any disruptions on the Belgrave line?" in application.main.caption[0].value
+    assert application.main.caption[1].value == (
+        "Hopwise currently supports journeys on one train. Planning train changes "
+        "and verifying journey arrival times aren't available yet.")
+    assert not application.warning
     assert [button.label for button in application.button] == ["New chat"]
     assert application.button[0].proto.type == "secondary"
     assert not application.main.expander and not application.text_input and not application.selectbox
@@ -120,6 +124,7 @@ def test_first_submission_moves_input_to_bottom_and_preserves_exact_answer_once(
     assert application.chat_input[0].proto.is_auto_positioned_at_bottom
     assert application.chat_input[0].proto.id == widget_id
     assert all(not item.value.startswith("Examples:") for item in application.main.caption)
+    assert all("Planning train changes" not in item.value for item in application.main.caption)
     expected = [{"role": "user", "content": QUESTION}, {"role": "assistant", "content": answer}]
     assert application.session_state["chat_messages"] == expected
     assert [message.name for message in application.chat_message] == ["user", "assistant"]
@@ -128,7 +133,33 @@ def test_first_submission_moves_input_to_bottom_and_preserves_exact_answer_once(
         application.run()
         assert application.session_state["chat_messages"] == expected
         assert len(application.chat_message) == 2
+        assert all("Planning train changes" not in item.value for item in application.main.caption)
     assistant.assert_called_once_with(QUESTION, conversation=application.session_state["conversation_state"], presentation=ANY)
+
+
+def test_transfer_question_displays_capability_reply_through_existing_agent_path(monkeypatch, services):
+    client = ScriptedClient([{"answer": agent.JOURNEY_PLANNING_LIMITATION}])
+    calls = []
+
+    def answer(question, *, conversation, presentation):
+        calls.append(question)
+        return agent.answer_question(question, client=client, model="scripted-offline",
+                                     conversation=conversation, presentation=presentation)
+
+    monkeypatch.setattr(agent, "answer_question_from_env", answer)
+    question = "Plan train connections from Richmond to Glen Waverley with a change."
+    application = ask(app(), question)
+    assert not application.exception and not application.error
+    messages = application.session_state["chat_messages"]
+    assert messages == [{"role": "user", "content": question},
+                        {"role": "assistant", "content": agent.JOURNEY_PLANNING_LIMITATION}]
+    assert application.chat_message[-1].markdown[0].value == agent.JOURNEY_PLANNING_LIMITATION
+    assert application.session_state["conversation_state"].station_name is None
+    assert not any("Planning train changes" in item.value for item in application.main.caption)
+    application.run()
+    assert calls == [question] and client.index == 1
+    for service in services:
+        service.assert_not_called()
 
 
 def test_follow_ups_keep_history_and_origin_destination_count_context(assistant):
@@ -181,6 +212,7 @@ def test_reset_returns_to_inline_without_submission_or_unrelated_state_loss(assi
     assert application.chat_input[0].proto.id == widget_id
     assert application.session_state["unrelated"] == {"keep": True}
     assert application.session_state["selected_stop_id"] == 1162
+    assert sum("Planning train changes" in item.value for item in application.main.caption) == 1
     application.run()
     assert assistant.call_count == 1
     ask(application, "What about the next two?")

@@ -1,4 +1,5 @@
 from copy import deepcopy
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import socket
@@ -10,8 +11,11 @@ import httpx2
 from openai import APIError, OpenAI
 import pytest
 
-from agent import AgentError, INSTRUCTIONS, MAX_TOOL_ROUNDS, answer_question
+from agent import AgentError, INSTRUCTIONS, JOURNEY_PLANNING_LIMITATION, MAX_TOOL_ROUNDS, answer_question
+from agent_presentation import PresentationCollector
 from agent_trace import AgentTrace
+from conversation import ConversationState, PendingClarification
+from departure_time import resolve_departure_window
 import departure_service
 from evals.fixture_transport import FixtureTransport
 from models import Departure, DepartureBoard, DepartureWithDisruptions
@@ -57,6 +61,85 @@ def search(monkeypatch):
 def tool_outputs(request):
     return [item for item in request["input"]
             if isinstance(item, dict) and item.get("type") == "function_call_output"]
+
+
+@pytest.fixture
+def no_live_apis(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("Capability tests must not load credentials or contact live providers")
+
+    monkeypatch.setattr("agent.OpenAI", forbidden)
+    monkeypatch.setattr("agent.load_dotenv", forbidden)
+    monkeypatch.setattr(ptv.PTVConfig, "from_env", forbidden)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", forbidden)
+    monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", forbidden)
+    monkeypatch.setattr(socket, "create_connection", forbidden)
+
+
+@pytest.mark.parametrize("question", [
+    "Plan a journey from Richmond to Sandringham with a change of trains.",
+    "Which connecting trains should I take from Blackburn to Glen Waverley?",
+    "Find the best multi-leg route with transfers from Richmond to Belgrave.",
+])
+@pytest.mark.parametrize("state_kind", ["single_turn", "empty_session", "remembered_journey"])
+def test_fixed_transfer_limitation_is_not_replaced_with_station_clarification_or_train_facts(
+        no_live_apis, question, state_kind):
+    state = (None if state_kind == "single_turn" else ConversationState() if state_kind == "empty_session"
+             else ConversationState("Richmond", 2, "Blackburn"))
+    original = deepcopy(state)
+    client = ScriptedClient([final_response(JOURNEY_PLANNING_LIMITATION)])
+    collector, trace = PresentationCollector(), AgentTrace()
+    answer = answer_question(question, client=client, model="offline-test", conversation=state,
+                             presentation=collector, trace=trace)
+    assert answer == (
+        "Hopwise can check journeys on one train, but can't plan journeys with train "
+        "changes or provide verified arrival times. Please use the official PTV journey planner for connections.")
+    assert state == original and collector.snapshot is None
+    assert len(client.requests) == 1 and client.tool_calls == []
+    assert trace.status == "completed" and trace.tool_calls == []
+    assert client.requests[0]["input"][-1] == {"role": "user", "content": question}
+    assert JOURNEY_PLANNING_LIMITATION in client.requests[0]["instructions"]
+    assert len(client.requests[0]["tools"]) == 4
+
+
+def test_capability_reply_preserves_pending_role_and_previous_time_window(no_live_apis):
+    now = datetime(2026, 12, 1, 0, tzinfo=timezone.utc)
+    state = ConversationState("Richmond", 2, "Blackburn")
+    state.pending_clarification = PendingClarification("destination", origin_name="Richmond")
+    state.departure_window = resolve_departure_window("after 7 pm today", clock=lambda: now)
+    original = deepcopy(state)
+    client = ScriptedClient([final_response(JOURNEY_PLANNING_LIMITATION)])
+    answer = answer_question("Find connecting trains from Richmond to Belgrave after 8 pm today",
+                             client=client, model="offline-test", conversation=state, clock=lambda: now)
+    assert answer == JOURNEY_PLANNING_LIMITATION and state == original
+    assert client.tool_calls == [] and len(client.requests) == 1
+
+
+@pytest.mark.parametrize("extra", [
+    " Change at Richmond and use platform 9.",
+    " Your connection arrives at 10:15 am.",
+    " The next train departs at 9:58 am.",
+])
+def test_fact_free_reply_exception_cannot_bypass_fresh_data_guard_with_added_claims(no_live_apis, extra):
+    client = ScriptedClient([final_response(JOURNEY_PLANNING_LIMITATION + extra)])
+    state = ConversationState("Richmond", 2, "Blackburn")
+    with pytest.raises(AgentError, match="Fresh departure information"):
+        answer_question("Next trains from Richmond to Blackburn?", client=client, model="offline-test", conversation=state)
+    assert client.tool_calls == []
+
+
+def test_capability_policy_distinguishes_explicit_transfers_from_unknown_same_train_searches():
+    policy = " ".join(INSTRUCTIONS.split())
+    for requirement in (
+        "Same-train means no change of train; intermediate stops are allowed",
+        "multi-leg journey planning, train-transfer recommendations, end-to-end route optimisation",
+        "Do not combine separate departure boards into a connection",
+        "without an explicit request for changes should use the existing same-train search",
+        "Never infer that a journey requires transfers from station names, line labels or model knowledge",
+        "not proof that no direct service exists or that no trains operate",
+        "Do not repeat the limitation during ordinary supported questions",
+    ):
+        assert requirement in policy
 
 
 def test_complete_loop_preserves_output_items_and_call_ids(search, monkeypatch):

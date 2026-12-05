@@ -1,5 +1,28 @@
 # Passenger view — Increment 20E.2
 
+## Current capabilities (20H.3)
+
+The empty-chat screen has a short native caption beside the examples explaining
+that Hopwise supports journeys on one train, but cannot plan train changes or
+verify arrival times. Intermediate stops are allowed: this does not mean nonstop
+trains. The note disappears during an active chat and returns after **New chat**;
+it adds no sidebar, expander, requests or session-state keys.
+
+For explicit transfer/connection or multi-leg planning requests, agent guidance
+requires a fixed capability explanation and suggests the official PTV journey
+planner. It must not assemble separate departure boards into an itinerary or
+invent connection stations, platforms, arrival times or an optimal route.
+The exact fact-free reply may bypass the existing fresh-data guard; adding train
+facts to that reply cannot bypass it. Journey preferences and pending clarification
+are retained, and no departure snapshot is published for this capability reply.
+
+Ordinary origin-to-destination questions still use the same-train tool and
+stopping-pattern verification. No match or unknown verification does not establish
+that no direct service exists, that a change is necessary, or that no trains run.
+No new journey planner, transfer inference, tool or API request is introduced.
+Offline tests verify this response contract and the existing retrieval paths;
+real-model compliance still needs controlled manual review.
+
 ## Station names
 
 `station_names.py` compares names after case folding and removal of whitespace.
