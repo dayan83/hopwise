@@ -16,6 +16,16 @@ is created. The approved initial cloud research **design target is 30 seconds**
 explicit foreground experiment remains offline by default. The approved 21A.3
 execution is recorded below; the earlier five-minute proposal is historical.
 
+## Historical static schedule matching (22B)
+
+The [offline matching workflow](historical_schedule_matching.md) associates the
+verified 24-hour decoded Parquet observations with both preserved static timetables.
+It retains exact instance/stop candidates, calendar and provenance uncertainty,
+independent arrival/departure fact agreement and reported-versus-calculated predicted
+delays. Original observations remain one-for-one, including unmatched and special
+relationships. No actual station outcome, timetable-in-use proof or ML label is
+inferred, and no live collection, passenger application or original data is changed.
+
 ## Historical Bronze retrieval and offline decoding (22A)
 
 The [historical Bronze workflow](historical_bronze.md) plans an exact audited daily
