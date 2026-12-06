@@ -16,6 +16,16 @@ is created. The approved initial cloud research **design target is 30 seconds**
 explicit foreground experiment remains offline by default. The approved 21A.3
 execution is recorded below; the earlier five-minute proposal is historical.
 
+## Historical Bronze retrieval and offline decoding (22A)
+
+The [historical Bronze workflow](historical_bronze.md) plans an exact audited daily
+window, reuses original local manifests/raw snapshots where complete, and creates
+typed full-network SQLite intermediates and Parquet exports offline. It keeps every capture observation
+while decoding deduplicated payloads once. Original receipts, failed and partial
+captures, field presence and skipped-stop timing remain available for analysis.
+This is a local research workflow, separate from the active AWS collector and the
+future version-aware Silver schedule join. It makes no live feed or OpenAI calls.
+
 ## Versioned static timetable preservation (21B.5)
 
 The standalone [static GTFS archive](static_gtfs_archive.md) now preserves original

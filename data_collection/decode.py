@@ -42,10 +42,12 @@ class ParsedFeed:
     quality: Quality
 
 
-def parse_feed(payload, feed_name, *, collected_at, mapping,
-               measurement_stale_after_seconds=90, future_skew_seconds=60, trip_relationships=None):
-    if feed_name not in {"trip_updates", "vehicle_positions"} or collected_at.utcoffset() is None:
-        raise CollectionError("configuration")
+def decode_message(payload):
+    """Shared protobuf envelope validation, before any corridor filtering.
+
+    Historical callers retain source fields; live normalization keeps its existing
+    schema, incrementality and quality rules below.
+    """
     message = gtfs.FeedMessage()
     try:
         message.ParseFromString(payload)
@@ -53,6 +55,14 @@ def parse_feed(payload, feed_name, *, collected_at, mapping,
             raise ValueError
     except (DecodeError, ValueError):
         raise CollectionError("malformed_protobuf") from None
+    return message
+
+
+def parse_feed(payload, feed_name, *, collected_at, mapping,
+               measurement_stale_after_seconds=90, future_skew_seconds=60, trip_relationships=None):
+    if feed_name not in {"trip_updates", "vehicle_positions"} or collected_at.utcoffset() is None:
+        raise CollectionError("configuration")
+    message = decode_message(payload)
     version = message.header.gtfs_realtime_version
     if version not in {"1.0", "2.0"}:
         raise CollectionError("unsupported_schema")
