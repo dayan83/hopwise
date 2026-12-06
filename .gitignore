@@ -23,6 +23,7 @@ wheels/
 
 # Local test reports and caches
 .pytest_cache/
+.ipynb_checkpoints/
 .coverage
 .coverage.*
 htmlcov/
