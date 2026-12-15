@@ -30,6 +30,9 @@ FILE_LOCK = Lock()
 DEFAULT_LOG_PATH = Path(__file__).with_name("logs") / "usage.jsonl"
 FAILURES = frozenset("""invalid_input missing_configuration configuration_error
     llm_api_error llm_timeout llm_rate_limit ptv_api_error ptv_timeout
+    llm_key_spending_limit llm_project_spending_limit llm_credit_exhausted
+    llm_insufficient_quota llm_authentication_error llm_permission_error
+    llm_connection_error llm_provider_error
     incomplete_response empty_response fresh_data_required tool_round_limit
     multiple_tool_calls invalid_call_id tool_error interrupted conversation_reset
     unexpected_error duplicate_submission request_in_progress evaluation_request_limit""".split())
@@ -43,7 +46,21 @@ SDK_ERROR_CLASSES = {kind: kind.__name__ for kind in (
 PROVIDER_ERROR_CODES = frozenset("""invalid_api_key insufficient_quota model_not_found
     rate_limit_exceeded permission_denied invalid_request_error context_length_exceeded
     unsupported_parameter unsupported_value invalid_value server_error
-    billing_hard_limit_reached""".split())
+    billing_hard_limit_reached api_key_spend_limit_exceeded
+    project_spend_limit_exceeded credit_balance_exhausted""".split())
+_PROVIDER_FAILURES = {
+    "rate_limit_exceeded": "llm_rate_limit",
+    "api_key_spend_limit_exceeded": "llm_key_spending_limit",
+    "project_spend_limit_exceeded": "llm_project_spending_limit",
+    "credit_balance_exhausted": "llm_credit_exhausted",
+    "insufficient_quota": "llm_insufficient_quota",
+    "billing_hard_limit_reached": "llm_insufficient_quota",
+    "invalid_api_key": "llm_authentication_error",
+    "permission_denied": "llm_permission_error",
+}
+LLM_UNAVAILABLE_FAILURES = frozenset("""llm_key_spending_limit llm_project_spending_limit
+    llm_credit_exhausted llm_insufficient_quota llm_authentication_error
+    llm_permission_error""".split())
 
 
 def _error_field(error, name):
@@ -51,6 +68,32 @@ def _error_field(error, name):
         return getattr(error, name, None)
     except Exception:
         return None
+
+
+def llm_failure_category(error):
+    """Classify trusted SDK failures using fixed codes, never free-text payloads."""
+    kind = type(error)
+    if kind not in SDK_ERROR_CLASSES:
+        return "llm_api_error"
+    if kind is openai.APITimeoutError:
+        return "llm_timeout"
+    status = _error_field(error, "status_code")
+    if kind in (openai.AuthenticationError, openai.OAuthError) or type(status) is int and status == 401:
+        return "llm_authentication_error"
+    if kind is openai.PermissionDeniedError or type(status) is int and status == 403:
+        return "llm_permission_error"
+    code = _error_field(error, "code")
+    if type(code) is str and code in _PROVIDER_FAILURES:
+        return _PROVIDER_FAILURES[code]
+    if kind is openai.APIConnectionError:
+        return "llm_connection_error"
+    if kind is openai.InternalServerError or type(status) is int and 500 <= status <= 599:
+        return "llm_provider_error"
+    # Keep the legacy status-only rate-limit path. An explicit unknown code must
+    # not be assumed transient merely because billing failures also use HTTP 429.
+    if type(status) is int and status == 429 and code is None:
+        return "llm_rate_limit"
+    return "llm_api_error"
 
 
 def _llm_error(error):
@@ -223,10 +266,7 @@ def model_request(create, *, client=None, **kwargs):
         except Exception:
             # Diagnostic extraction must never replace the original SDK failure.
             metrics.llm_error = None
-        status = _error_field(error, "status_code")
-        category = ("llm_timeout" if type(error).__name__ == "APITimeoutError" else
-                    "llm_rate_limit" if type(status) is int and status == 429 else "llm_api_error")
-        metrics.fail(category)
+        metrics.fail(llm_failure_category(error))
         raise
     else:
         metrics.observe_response(response)

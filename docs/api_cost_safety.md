@@ -171,14 +171,15 @@ Accepted classes are exact installed SDK types: `APIError`, `APIStatusError`,
 `NotFoundError`, `ConflictError`, `UnprocessableEntityError`, `RateLimitError`
 and `InternalServerError`. Unknown types, including custom subclasses with familiar
 names, produce an object with four null fields. This does not change propagation
-of the original exception or the passenger-facing error.
+of the original exception; unknown failures retain the generic passenger fallback.
 
 HTTP status must be an integer from 100 to 599; strings and booleans are not coerced.
 Provider codes are an explicit diagnostic allowlist, not a complete provider catalog:
 `invalid_api_key`, `insufficient_quota`, `model_not_found`, `rate_limit_exceeded`,
 `permission_denied`, `invalid_request_error`, `context_length_exceeded`,
 `unsupported_parameter`, `unsupported_value`, `invalid_value`, `server_error`,
-`billing_hard_limit_reached`. Anything else becomes null.
+`billing_hard_limit_reached`, `api_key_spend_limit_exceeded`,
+`project_spend_limit_exceeded`, `credit_balance_exhausted`. Anything else becomes null.
 
 Provider request IDs must start with `req_`, contain only ASCII letters/digits,
 underscores or hyphens after that prefix, and be at most 128 characters. IDs
@@ -194,6 +195,45 @@ saved events remain unchanged and have no recoverable SDK details retroactively.
 An API connection failure can have no HTTP status or provider request ID; missing
 fields cannot establish a cause. These records are diagnostic evidence, not proof
 of provider receipt, token consumption or billing.
+
+### Public-launch failure classification and messages
+
+Known SDK failures now use provider codes where available, rather than treating
+all HTTP 429 responses as transient. JSONL event fields and the `llm_error` shape
+are unchanged; `failure_category` additionally distinguishes the cases below.
+Historical records are not rewritten. Agent/evaluation traces retain the existing
+`llm_api_error` wrapper code; a validated category on `AgentError` selects the UI
+message without forwarding provider payloads.
+
+| Evidence | Operational category | Passenger response |
+| --- | --- | --- |
+| `rate_limit_exceeded`, or HTTP 429 without a code | `llm_rate_limit` | Hopwise is currently busy. Please try again shortly. |
+| `api_key_spend_limit_exceeded` | `llm_key_spending_limit` | Unavailable, with the official journey-planner link |
+| `project_spend_limit_exceeded` | `llm_project_spending_limit` | Unavailable, with the official journey-planner link |
+| `credit_balance_exhausted` | `llm_credit_exhausted` | Unavailable, with the official journey-planner link |
+| `insufficient_quota` or legacy `billing_hard_limit_reached` | `llm_insufficient_quota` | Unavailable, with the official journey-planner link |
+| Authentication / HTTP 401 / `invalid_api_key` | `llm_authentication_error` | Unavailable, with the official journey-planner link |
+| Permission denial / HTTP 403 / `permission_denied` | `llm_permission_error` | Unavailable, with the official journey-planner link |
+| SDK timeout | `llm_timeout` | Existing generic retry-later message |
+| SDK connection failure | `llm_connection_error` | Existing generic retry-later message |
+| Temporary server failure / HTTP 5xx | `llm_provider_error` | Existing generic retry-later message |
+| Other failures, including an explicit unrecognized HTTP 429 code | `llm_api_error` | Existing generic retry-later message |
+
+The unavailable message is: "Hopwise is temporarily unavailable. Please use the
+[official public transport journey planner](https://transport.vic.gov.au/journey)."
+Messages never disclose billing, authentication or configuration details. SDK
+retries remain disabled (`max_retries=0`), with the existing 30-second timeout,
+request limits, session guards and failed-turn state/snapshot rollback unchanged.
+No failure triggers automatic resubmission. Missing usage still remains unknown.
+
+The owner reports having verified a dedicated Hopwise project, separate hosted
+and development keys, $5 monthly project and hosted-key hard limits, alerts at
+50%/80%/100%, model access restricted to `gpt-6.1-terra`, 30 RPM / 100,000 TPM,
+Responses-write-only hosted-key permissions, and prepaid billing with automatic
+recharge disabled. These are **owner-verified dashboard settings**, not settings
+inspected or configured by this implementation. Limits can take time to enforce;
+they are not an exact instantaneous spending ceiling. Project/key limits overlap,
+rather than adding together. No application-wide spending system has been added.
 
 ### One controlled live verification, only when the owner chooses
 

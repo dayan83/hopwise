@@ -19,7 +19,8 @@ from conversation import (CONVERSATION_INSTRUCTIONS, DESTINATION_CLARIFICATION,
                           clarification_intent, clarification_reply, search_clarification_role,
                           starts_new_request, DEFAULT_DEPARTURE_COUNT)
 from ptv import PTVConfig
-from operational_metrics import mark_failure, model_request, question_metrics, tool_started, tool_result
+from operational_metrics import (FAILURES, llm_failure_category, mark_failure, model_request,
+                                 question_metrics, tool_started, tool_result)
 from model_safety import ModelSafetyError, PaidClient, paid_boundary, protect_client, validate_model
 from usage_controls import QuestionRejected, UsageLimits
 from departure_time import TIME_CLARIFICATION, TimeClarification, resolve_departure_window
@@ -290,6 +291,11 @@ an answer. A clarification or capability explanation may be given without transp
 class AgentError(RuntimeError):
     """A safe user-facing agent error, without raw SDK diagnostics."""
 
+    def __init__(self, message, *, llm_failure=None):
+        super().__init__(message)
+        self.llm_failure = (llm_failure if type(llm_failure) is str
+                            and llm_failure in FAILURES and llm_failure.startswith("llm_") else None)
+
 
 def _station_clarification(stations):
     choices = "; ".join(dict.fromkeys(
@@ -298,11 +304,11 @@ def _station_clarification(stations):
     return f"Which station do you mean: {choices}? Please give the station name."
 
 
-def _failure(message: str, code: str, trace: AgentTrace | None) -> AgentError:
-    mark_failure(code)
+def _failure(message: str, code: str, trace: AgentTrace | None, *, llm_failure=None) -> AgentError:
+    mark_failure(llm_failure or code)
     if trace is not None:
         trace.fail(code)
-    return AgentError(message)
+    return AgentError(message, llm_failure=llm_failure)
 
 
 def answer_question_from_env(question: str, *, trace: AgentTrace | None = None,
@@ -356,12 +362,13 @@ def _answer_question_from_env(question, *, trace=None, conversation=None, presen
             if presentation is not None:
                 options["presentation"] = presentation
             return answer_question(question, client=PaidClient(client), model=model, **options)
-    except APIError:
+    except APIError as error:
         if conversation is not None:
             conversation.continuation = original_cursor
         if presentation is not None:
             presentation.discard()
-        raise _failure("The OpenAI request failed. Check API configuration or try again later.", "llm_api_error", trace) from None
+        raise _failure("The OpenAI request failed. Check API configuration or try again later.",
+                       "llm_api_error", trace, llm_failure=llm_failure_category(error)) from None
     except BaseException:
         if conversation is not None:
             conversation.continuation = original_cursor
@@ -607,8 +614,9 @@ it is not an all-clear. State when actual journey impact cannot be determined.
             )
         except ModelSafetyError as error:
             raise _failure(str(error), error.code, trace) from None
-        except APIError:
-            raise _failure("The OpenAI request failed. Check API configuration or try again later.", "llm_api_error", trace) from None
+        except APIError as error:
+            raise _failure("The OpenAI request failed. Check API configuration or try again later.",
+                           "llm_api_error", trace, llm_failure=llm_failure_category(error)) from None
         if response.status != "completed":
             raise _failure("The model response did not complete. Please try again.", "incomplete_response", trace)
         # Preserve all items, including reasoning items required by reasoning models.

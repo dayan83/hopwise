@@ -15,7 +15,7 @@ from app_safety import validate_startup
 from conversation import ConversationState
 from ptv import PTVRequestError, PTVTimeoutError
 from safe_logging import report_failure
-from operational_metrics import mark_failure, question_metrics
+from operational_metrics import LLM_UNAVAILABLE_FAILURES, mark_failure, question_metrics
 from usage_controls import QuestionRejected, SessionGuard, SUBMISSION_MESSAGES, UsageLimits
 from streamlit_cards import render_board_footer, render_board_header, render_board_notices, render_train_details
 from streamlit_diagnostics import (CAPTURES_KEY, SELECTION_KEY, capture_snapshot,
@@ -191,6 +191,7 @@ def _execute_question(question, conversation, messages, capture, guard, submissi
                     options["trace"] = trace
                 answer = answer_question_from_env(question, conversation=working_conversation, **options)
         except Exception as error:
+            llm_failure = error.llm_failure if isinstance(error, AgentError) else None
             failure_category = ("ptv_api_error" if isinstance(error, PTVRequestError) else
                                 "invalid_configuration_or_data" if isinstance(error, ValueError) else
                                 "agent_error" if isinstance(error, AgentError) else "unexpected_error")
@@ -199,12 +200,17 @@ def _execute_question(question, conversation, messages, capture, guard, submissi
             if trace is not None and failure_category == "unexpected_error":
                 trace.fail(failure_category)
             message = "Sorry, I couldn't retrieve train information right now. Please try again shortly."
+            if llm_failure == "llm_rate_limit":
+                message = "Hopwise is currently busy. Please try again shortly."
+            elif llm_failure in LLM_UNAVAILABLE_FAILURES:
+                message = ("Hopwise is temporarily unavailable. Please use the "
+                           "[official public transport journey planner](https://transport.vic.gov.au/journey).")
             if failure_category == "unexpected_error":
                 message += f" Reference: {reference}"
             mark_failure("unexpected_error" if failure_category == "unexpected_error" else
                          "configuration_error" if isinstance(error, ValueError) else
                          "ptv_timeout" if isinstance(error, PTVTimeoutError) else
-                         "ptv_api_error" if isinstance(error, PTVRequestError) else "llm_api_error")
+                         "ptv_api_error" if isinstance(error, PTVRequestError) else llm_failure or "llm_api_error")
             message = {"role": "assistant", "content": message, "error": True}
         else:
             message = {"role": "assistant", "content": answer}

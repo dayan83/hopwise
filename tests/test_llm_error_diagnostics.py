@@ -1,6 +1,7 @@
 """Original SDK failures, synthetic secrets and offline HTTP objects only."""
 
 import json
+from copy import deepcopy
 from pathlib import Path
 import socket
 from types import SimpleNamespace
@@ -14,6 +15,8 @@ from streamlit.testing.v1 import AppTest
 
 import agent
 import app_safety
+from agent_presentation import PresentationCollector
+from conversation import PendingClarification
 from evals.fixture_transport import FixtureTransport
 from evals.multiturn import ScriptedClient
 import operational_metrics as metrics
@@ -24,6 +27,24 @@ MODEL = "gpt-6.1-terra"
 PRIVATE = "synthetic-private-credential"
 EMPTY_ERROR = {"exception_class": None, "http_status": None,
                "provider_error_code": None, "provider_request_id": None}
+UNAVAILABLE = ("Hopwise is temporarily unavailable. Please use the "
+               "[official public transport journey planner](https://transport.vic.gov.au/journey).")
+BUSY = "Hopwise is currently busy. Please try again shortly."
+GENERIC = "Sorry, I couldn't retrieve train information right now. Please try again shortly."
+FAILURE_CASES = [
+    (openai.RateLimitError, 429, "api_key_spend_limit_exceeded", "llm_key_spending_limit", UNAVAILABLE),
+    (openai.RateLimitError, 429, "project_spend_limit_exceeded", "llm_project_spending_limit", UNAVAILABLE),
+    (openai.RateLimitError, 429, "credit_balance_exhausted", "llm_credit_exhausted", UNAVAILABLE),
+    (openai.RateLimitError, 429, "insufficient_quota", "llm_insufficient_quota", UNAVAILABLE),
+    (openai.RateLimitError, 429, "rate_limit_exceeded", "llm_rate_limit", BUSY),
+    (openai.RateLimitError, 429, None, "llm_rate_limit", BUSY),
+    (openai.AuthenticationError, 401, "invalid_api_key", "llm_authentication_error", UNAVAILABLE),
+    (openai.PermissionDeniedError, 403, None, "llm_permission_error", UNAVAILABLE),
+    (openai.APITimeoutError, None, None, "llm_timeout", GENERIC),
+    (openai.APIConnectionError, None, None, "llm_connection_error", GENERIC),
+    (openai.InternalServerError, 503, "server_error", "llm_provider_error", GENERIC),
+    (openai.RateLimitError, 429, "unknown_provider_code", "llm_api_error", GENERIC),
+]
 
 
 @pytest.fixture(autouse=True)
@@ -38,6 +59,7 @@ def offline(monkeypatch, caplog):
     monkeypatch.setattr(socket, "create_connection", forbidden)
     monkeypatch.setattr(metrics.LOGGER, "handlers", [caplog.handler])
     monkeypatch.setenv("OPENAI_API_KEY", PRIVATE)
+    monkeypatch.setenv("HOPWISE_ALLOWED_MODELS", MODEL)
     monkeypatch.setenv("HOPWISE_MAX_OUTPUT_TOKENS", "8192")
     monkeypatch.setenv("HOPWISE_MAX_QUESTION_CHARS", "2000")
     monkeypatch.setenv("HOPWISE_DUPLICATE_WINDOW_SECONDS", "0")
@@ -73,14 +95,17 @@ def execute_failure(error, tmp_path):
 
 
 @pytest.mark.parametrize("kind,status,code,category", [
-    (openai.AuthenticationError, 401, "invalid_api_key", "llm_api_error"),
-    (openai.PermissionDeniedError, 403, None, "llm_api_error"),
+    (openai.AuthenticationError, 401, "invalid_api_key", "llm_authentication_error"),
+    (openai.PermissionDeniedError, 403, None, "llm_permission_error"),
     (openai.BadRequestError, 400, "unsupported_parameter", "llm_api_error"),
     (openai.RateLimitError, 429, "rate_limit_exceeded", "llm_rate_limit"),
-    (openai.RateLimitError, 429, "insufficient_quota", "llm_rate_limit"),
-    (openai.InternalServerError, 500, "server_error", "llm_api_error"),
-    (openai.InternalServerError, 503, None, "llm_api_error"),
-    (openai.APIConnectionError, None, None, "llm_api_error"),
+    (openai.RateLimitError, 429, "insufficient_quota", "llm_insufficient_quota"),
+    (openai.RateLimitError, 429, "api_key_spend_limit_exceeded", "llm_key_spending_limit"),
+    (openai.RateLimitError, 429, "project_spend_limit_exceeded", "llm_project_spending_limit"),
+    (openai.RateLimitError, 429, "credit_balance_exhausted", "llm_credit_exhausted"),
+    (openai.InternalServerError, 500, "server_error", "llm_provider_error"),
+    (openai.InternalServerError, 503, None, "llm_provider_error"),
+    (openai.APIConnectionError, None, None, "llm_connection_error"),
     (openai.APITimeoutError, None, None, "llm_timeout"),
 ])
 def test_original_sdk_metadata_is_persisted_without_changing_accounting(tmp_path, caplog, kind, status, code, category):
@@ -140,7 +165,9 @@ def test_invalid_http_status_is_not_coerced(tmp_path, status):
     error.status_code = status
     event = execute_failure(error, tmp_path)
     assert event["llm_error"]["http_status"] is None
-    assert event["failure_category"] == "llm_api_error"
+    # The trusted SDK class still establishes authentication failure even when
+    # malformed HTTP metadata is correctly discarded.
+    assert event["failure_category"] == "llm_authentication_error"
 
 
 @pytest.mark.parametrize("kind", [RuntimeError, type("AuthenticationError", (Exception,), {}),
@@ -148,7 +175,9 @@ def test_invalid_http_status_is_not_coerced(tmp_path, status):
 def test_unknown_exception_classes_cannot_spoof_trusted_sdk_metadata(tmp_path, kind):
     error = kind("private-raw-message") if not issubclass(kind, openai.APIStatusError) else sdk_error(kind)
     error.code, error.status_code, error.request_id = "invalid_api_key", 401, "req_example"
-    assert execute_failure(error, tmp_path)["llm_error"] == EMPTY_ERROR
+    event = execute_failure(error, tmp_path)
+    assert event["llm_error"] == EMPTY_ERROR
+    assert event["failure_category"] == "llm_api_error"
 
 
 @pytest.mark.parametrize("field", ["code", "request_id", "status_code"])
@@ -166,7 +195,7 @@ def test_broken_metadata_properties_do_not_replace_original_error(monkeypatch, t
 def test_unexpected_extraction_failure_does_not_replace_original_error(monkeypatch, tmp_path):
     monkeypatch.setattr(metrics, "_llm_error", Mock(side_effect=RuntimeError("private-diagnostic-error")))
     event = execute_failure(sdk_error(), tmp_path)
-    assert event["llm_error"] is None and event["failure_category"] == "llm_api_error"
+    assert event["llm_error"] is None and event["failure_category"] == "llm_authentication_error"
 
 
 def response():
@@ -185,11 +214,17 @@ def test_success_has_null_error_and_unchanged_complete_usage(tmp_path):
     assert event["usage_complete"] is True
 
 
-def test_failure_after_multiple_tool_rounds_retains_original_error_metadata(tmp_path):
+@pytest.mark.parametrize("kind,status,code,category", [
+    (openai.PermissionDeniedError, 403, None, "llm_permission_error"),
+    (openai.RateLimitError, 429, "api_key_spend_limit_exceeded", "llm_key_spending_limit"),
+    (openai.RateLimitError, 429, "project_spend_limit_exceeded", "llm_project_spending_limit"),
+    (openai.RateLimitError, 429, "credit_balance_exhausted", "llm_credit_exhausted"),
+])
+def test_failure_after_multiple_tool_rounds_retains_metadata_and_discards_cards(tmp_path, kind, status, code, category):
     fixture = FixtureTransport.from_file(ROOT / "evals/fixtures/richmond_30_seconds_late.json")
     scripted = ScriptedClient([{"tool": "search_stations", "arguments": {"query": "Richmond"}},
                               {"tool": "get_departures_with_disruptions", "arguments": {"stop_id": 1101, "limit": 5}}])
-    original = sdk_error(openai.PermissionDeniedError, 403)
+    original = sdk_error(kind, status, code)
     requests = []
     def create(**kwargs):
         requests.append(kwargs)
@@ -199,16 +234,21 @@ def test_failure_after_multiple_tool_rounds_retains_original_error_metadata(tmp_
         value.model, value.usage = MODEL, response().usage
         return value
     trace = agent.AgentTrace()
+    presentation = PresentationCollector()
     with pytest.raises(agent.AgentError, match="The OpenAI request failed"), fixture.reference_time(), metrics.question_metrics():
         agent.answer_question("Next trains from Richmond?", client=SimpleNamespace(responses=SimpleNamespace(create=create)),
-                              model=MODEL, ptv_config=fixture.config, ptv_transport=fixture, trace=trace)
+                              model=MODEL, ptv_config=fixture.config, ptv_transport=fixture, trace=trace,
+                              presentation=presentation)
     fixture.assert_all_used()
     event = read_event(tmp_path)
-    assert event["llm_error"]["exception_class"] == "PermissionDeniedError"
+    assert event["llm_error"]["exception_class"] == kind.__name__
+    assert event["llm_error"]["provider_error_code"] == code
     assert event["openai_requests"] == 3 and event["ptv_requests"] == event["tool_calls"] == 2
     assert event["input_tokens"] is event["output_tokens"] is None
     assert all(count == 2 for count in event["usage_response_coverage"].values())
-    assert trace.error_code == event["failure_category"] == "llm_api_error"
+    assert event["failure_category"] == category
+    assert trace.error_code == "llm_api_error"  # Existing evaluation trace contract.
+    assert presentation.snapshot is None and presentation._pending is None
 
 
 def test_latest_failed_request_is_retained_and_next_question_is_isolated(tmp_path):
@@ -231,21 +271,75 @@ def test_without_metrics_scope_original_exception_still_propagates(tmp_path):
     assert caught.value is error and not (tmp_path / "usage.jsonl").exists()
 
 
-def test_passenger_error_and_support_reference_are_unchanged(monkeypatch, tmp_path, caplog):
+@pytest.mark.parametrize("kind,status,code,category,expected", FAILURE_CASES)
+def test_passenger_message_rollback_and_no_automatic_resubmission(
+        monkeypatch, tmp_path, caplog, kind, status, code, category, expected):
     monkeypatch.setattr(app_safety, "validate_startup", lambda: None)
-    create = Mock(side_effect=sdk_error(code="invalid_api_key"))
+    create = Mock(side_effect=sdk_error(kind, status, code))
     def answer(question, **kwargs):
+        # Simulate provisional preference changes. Failed UI work must never
+        # publish these even if useful tools had run before the provider failed.
+        kwargs["conversation"].station_name = "Unpublished origin"
+        kwargs["conversation"].destination_name = "Unpublished destination"
+        kwargs["conversation"].departure_limit = 9
+        kwargs["conversation"].pending_clarification = None
         return agent.answer_question(question, client=SimpleNamespace(responses=SimpleNamespace(create=create)), model=MODEL, **kwargs)
     monkeypatch.setattr(agent, "answer_question_from_env", answer)
     application = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=10).run()
+    state = application.session_state["conversation_state"]
+    state.station_name, state.destination_name, state.departure_limit = "Richmond", "Blackburn", 2
+    state.pending_clarification = PendingClarification("destination", origin_name="Richmond")
+    before = deepcopy(state)
     application.chat_input[0].set_value("private-question").run()
     assert not application.exception
     displayed = application.chat_message[1].error[0].value
-    assert displayed == "Sorry, I couldn't retrieve train information right now. Please try again shortly."
+    assert displayed == expected
+    assert state == before
+    assert "departure_view" not in application.session_state["chat_messages"][-1]
     event = read_event(tmp_path)
     assert f"reference={event['request_id']}" in caplog.text
-    assert event["llm_error"]["http_status"] == 401
-    for private in ("401", "AuthenticationError", "invalid_api_key", "req_example", PRIVATE):
+    assert event["llm_error"]["http_status"] == status
+    assert event["failure_category"] == category
+    assert event["openai_requests"] == 1
+    for private in (str(status), kind.__name__, code or "missing-code", "req_example", PRIVATE):
         assert private not in displayed
     application.run()
     assert create.call_count == 1
+    assert state == before
+    recovered = Mock(return_value="Recovered")
+    monkeypatch.setattr(agent, "answer_question_from_env", recovered)
+    application.chat_input[0].set_value("A new question after the failure").run()
+    assert not application.exception
+    recovered.assert_called_once()  # The submission guard was released.
+    assert application.session_state["chat_messages"][-1]["content"] == "Recovered"
+
+
+@pytest.mark.parametrize("kind,status,code,category,expected", FAILURE_CASES)
+def test_installed_sdk_failure_has_one_http_attempt_and_safe_agent_category(
+        tmp_path, kind, status, code, category, expected):
+    def respond(request):
+        if kind is openai.APITimeoutError:
+            raise httpx2.ReadTimeout("private-raw-message", request=request)
+        if kind is openai.APIConnectionError:
+            raise httpx2.ConnectError("private-raw-message", request=request)
+        return httpx2.Response(status, request=request,
+            headers={"x-request-id": "req_example", "retry-after": "0", "x-should-retry": "true"},
+            json={"error": {"code": code, "message": "private-raw-message " + PRIVATE}})
+    handler = Mock(side_effect=respond)
+    with openai.OpenAI(api_key=PRIVATE, timeout=30.0, max_retries=0,
+            http_client=httpx2.Client(transport=httpx2.MockTransport(handler), trust_env=False)) as client:
+        with pytest.raises(agent.AgentError) as caught, metrics.question_metrics():
+            agent.answer_question("private-question", client=client, model=MODEL)
+    handler.assert_called_once()
+    assert caught.value.llm_failure == category
+    assert str(caught.value) == "The OpenAI request failed. Check API configuration or try again later."
+    event = read_event(tmp_path)
+    assert event["failure_category"] == category and event["openai_requests"] == 1
+    assert event["llm_error"]["provider_error_code"] == (None if code == "unknown_provider_code" else code)
+    for private in (PRIVATE, "private-question", "private-raw-message", "Authorization", "Bearer"):
+        assert private not in json.dumps(event)
+
+
+@pytest.mark.parametrize("value", ["unknown_provider_code", "private-raw-message", {}, [], None])
+def test_agent_error_cannot_carry_arbitrary_provider_payload(value):
+    assert agent.AgentError("safe message", llm_failure=value).llm_failure is None
