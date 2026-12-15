@@ -11,9 +11,9 @@ This is an independent AI engineering portfolio project focused on reliable
 API integration, bounded tool calling and reproducible evaluation. The transport
 logic also works without an LLM.
 
-[Architecture](docs/architecture.md) | [Evaluation and results](docs/evaluation.md) | [Golden dataset](evals/dataset.json)
+[Live application](https://hopwise-demo.streamlit.app/) | [Architecture](docs/architecture.md) | [Evaluation and results](docs/evaluation.md) | [Golden dataset](evals/dataset.json)
 
-Live application: URL awaiting owner confirmation. Medium article:
+Medium article:
 **Beyond the Prompt: Engineering Reliable Agentic AI** (forthcoming; link to be
 added after publication).
 
@@ -112,6 +112,7 @@ measurements. Separate research capabilities are described [below](#historical-t
 
 | Area | Evidence |
 | --- | --- |
+| Public demo | Owner-confirmed signed-out access and API expenditure attributed to the intended hosted key |
 | Automated verification | Offline tests cover the assistant, synthetic GTFS collection, infrastructure invariants and deployment preparation; paid providers are mocked |
 | Agent evaluation | **14 single-turn golden cases**, current dataset **v0.3.1**; the author-reviewed 24 November real-LLM baseline used v0.3.0 |
 | Conversation continuity | Origin/destination/count follow-ups; validated Melbourne departure-time windows now retain context and retime PTV searches, with offline coverage |
@@ -285,10 +286,11 @@ configuration and the required `data/city_direction_reference.json` without
 making API requests. Configuration failures show a safe message; server logs
 provide a sanitized support reference. See the [release-safety checklist](docs/release_safety.md)
 for HTTP logging protection, exception-display settings, source attribution and
-files that must be included in a release. External access still requires access
-and spending controls; this increment does not deploy or configure them.
+files that must be included in a release. Hosting access and provider spending
+controls are owner-managed; local startup does not configure them.
 
-For an invitation-only demo, follow the [private hosting and usage guide](docs/private_demo.md).
+For hosted operation, usage controls and optional private-mode setup, see the
+[hosting and usage guide](docs/private_demo.md).
 The app rejects overlapping work in one conversation and rapid identical
 submissions, while preserving normal follow-ups. These are session conveniences,
 not global quotas. Each submitted question emits sanitized server-side metrics

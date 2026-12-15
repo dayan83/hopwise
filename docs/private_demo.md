@@ -1,8 +1,14 @@
 # Controlled private demo (Increment 20C.3)
 
+**Current deployment (owner-confirmed):** [Hopwise is public](https://hopwise-demo.streamlit.app/).
+The owner verified signed-out access in an incognito browser and API expenditure
+attribution to the intended hosted key. The private-mode setup instructions below
+are retained for controlled testing and access restriction; they do not describe
+the application's current visibility.
+
 This is an owner checklist, not a deployment performed by the repository. The
 application has no custom authentication, global rate limiter or billing system.
-Complete the host access and API spending steps before inviting anyone.
+Host access and API spending controls remain owner-managed for either mode.
 
 ## Local safeguards
 
@@ -139,7 +145,8 @@ must leave cost unavailable. See [OpenAI pricing](https://openai.com/api/pricing
    the existing `uv.lock`. Community Cloud supports uv lockfiles; do not add a
    competing requirements manifest. See [deployment options](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy)
    and [dependency handling](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/app-dependencies).
-3. Establish private sharing **before adding working API credentials**. Apps
+3. **For private-mode setup:** establish private sharing **before adding working
+   API credentials**. Apps
    from public repositories default to public. Set Sharing to **Only specific
    people can view this app**, invite named testers only, and verify an
    uninvited browser cannot enter. Check the account's private-app allowance.
@@ -198,7 +205,9 @@ tests or by this documentation update. Never copy keys into review evidence.
 
 ## Stop, rotate and roll back
 
-For urgent containment, revoke the dedicated OpenAI key and remove viewer access.
+For urgent containment, revoke the hosted OpenAI key and restrict sharing to
+**Only specific people can view this app**, then verify signed-out access is
+blocked. Removing invited viewers alone does not restrict a public app.
 Use Community Cloud's **Delete app** action if the server must be taken offline;
 reboot is a restart, not a spending-control mechanism. Review settings and logs
 before restoring service. [Deleting an app](https://docs.streamlit.io/deploy/streamlit-community-cloud/manage-your-app/delete-your-app)
@@ -214,14 +223,15 @@ Changing only the secret value does not revoke an old provider credential.
 For a code rollback, restore a reviewed prior revision on the configured branch
 through a normal reviewed revert; retain its compatible lockfile and runtime
 assets. Community Cloud follows repository updates; reboot if required after
-configuration/dependency changes. Verify private sharing, safe errors and limits
+configuration/dependency changes. Verify the intended sharing policy, safe errors and limits
 again, then check one owner-approved journey. Never restore compromised keys
 from an old configuration. See [app updates](https://docs.streamlit.io/deploy/streamlit-community-cloud/manage-your-app/edit-your-app).
 Restarts can clear conversations and session guards; they do not create global quotas.
 
 No credentials, provider limits, viewer permissions, commits or deployment are
-configured automatically by this guide. Invitation-only access plus provider
-spending controls remain owner responsibilities before the first external tester.
+configured automatically by this guide. Viewer access and provider spending
+controls remain owner responsibilities; private mode remains available for
+controlled testing or restricting public access.
 
 ## Offline validation and release-content review (29 November 2026)
 

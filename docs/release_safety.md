@@ -1,10 +1,14 @@
 # Release safety and local validation
 
-Increment 20C.2 hardens the existing application; it does not deploy it or add
-access controls. Do not publish an unrestricted link until access and spending
-controls are configured by the owner. Increment 20C.3 adds local usage safeguards
-and operational metrics; follow the [private demo checklist](private_demo.md)
-before external access. It does not configure host permissions or provider budgets.
+**Current deployment (owner-confirmed):** [Hopwise is public](https://hopwise-demo.streamlit.app/).
+The owner verified signed-out access and API expenditure attribution to the
+intended hosted key. This documentation update did not independently probe the live app.
+
+Historical implementation context: Increment 20C.2 hardened the application;
+20C.3 added local usage safeguards and operational metrics. Neither configured
+hosting or access controls. Access and spending controls remain owner-managed;
+see the [hosting, usage and private-mode checklist](private_demo.md). The dated
+validation records below describe those earlier increments, not pending deployment.
 
 ## Configuration
 
@@ -114,9 +118,10 @@ Evaluation/benchmark commands create new ignored result directories; they do
 not overwrite saved historical model outputs. Do not use `--real-llm` or a live
 smoke-test opt-in for these checks.
 
-Remaining demo blockers are host access restrictions, deliberate spending/usage
-controls, secure host configuration and a reviewed, complete release. These are
-not established merely by passing offline tests.
+At the 20C.2/20C.3 review, remaining demo prerequisites were host access controls,
+deliberate spending/usage controls, secure host configuration and a reviewed,
+complete release. Passing offline tests alone did not establish those settings;
+the current owner-confirmed public status is recorded above.
 
 ### Increment 20C.2 validation (29 November 2026)
 
