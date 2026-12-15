@@ -145,11 +145,14 @@ must leave cost unavailable. See [OpenAI pricing](https://openai.com/api/pricing
    uninvited browser cannot enter. Check the account's private-app allowance.
    Initial startup without keys is deliberately unavailable. Viewer permission
    is host authentication, not a per-user API quota. See [private sharing](https://docs.streamlit.io/deploy/streamlit-community-cloud/share-your-app).
-4. Create a dedicated OpenAI API project and key for Hopwise. Restrict model
-   access, configure appropriate project rate limits, set a small owner-approved
-   monthly spend limit and **enable hard enforcement**, plus alerts. Alerts alone
-   do not stop requests; enforcement can slightly overshoot while taking effect.
-   Verify these settings in the actual account. See [project limits](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform).
+4. Use a dedicated OpenAI API project and key for Hopwise. In that project's
+   **Limits**, verify model access, request/token rate limits, monthly spending
+   settings and alert recipients. A budget or alert alone does not stop API calls.
+   Check whether hard enforcement is available and enabled for the actual project
+   or key, its scope and any enforcement delay; record unavailable controls rather
+   than assuming a cap exists. A provider limit can cover the deployed app only
+   when its actual key/project falls within that scope. Hopwise implements no
+   application-wide spending cap. See [OpenAI project and spending controls](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform).
 5. Enter the five existing variables using host-managed secrets. Use root-level
    TOML strings with the same names as `.env.example`: `PTV_DEV_ID`, `PTV_API_KEY`,
    HTTPS `PTV_BASE_URL`, `OPENAI_API_KEY` and `OPENAI_MODEL`. Add optional limit
@@ -168,6 +171,30 @@ must leave cost unavailable. See [OpenAI pricing](https://openai.com/api/pricing
    counts, incomplete usage and token volume; never request raw signed URLs or
    SDK dumps from testers. Monitor the dedicated project's usage dashboard too.
    See [Cloud logs](https://docs.streamlit.io/deploy/streamlit-community-cloud/manage-your-app#cloud-logs).
+
+### Before publishing a live-app link
+
+The repository implements model allowlisting, bounded tool rounds, per-response
+token limits, per-session duplicate/overlap protection and sanitized usage
+telemetry. It does not configure hosted access or a global usage/spending quota.
+
+- In Streamlit **App settings → Sharing**, inspect the actual viewer setting and
+  copy the app URL. Open it in a signed-out/private browser without submitting a
+  question: verify the intended public landing screen or private access barrier.
+  Repository visibility alone does not establish the desired viewer policy.
+- In the OpenAI dashboard, select the deployed key's actual project and verify
+  the controls in step 4. Record whether an enforced limit covers this deployment;
+  a rate limit, alert or local session guard is not a dollar cap.
+- Locate key revocation and Streamlit access restriction/app deletion controls
+  before inviting readers. Do not revoke or delete anything as a verification
+  exercise. The shutdown procedure is below.
+- Confirm rights to redistribute the supplied branding and any third-party
+  artwork. [Asset preparation notes](../assets/README.md) record approval and
+  transformations, not authorship or licence evidence. No source-code licence
+  has been selected; data attribution does not supply one.
+
+These are owner dashboard/provenance checks, not settings established by passing
+tests or by this documentation update. Never copy keys into review evidence.
 
 ## Stop, rotate and roll back
 

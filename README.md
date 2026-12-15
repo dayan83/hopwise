@@ -13,69 +13,9 @@ logic also works without an LLM.
 
 [Architecture](docs/architecture.md) | [Evaluation and results](docs/evaluation.md) | [Golden dataset](evals/dataset.json)
 
-## Current status
-
-**Project snapshot: 4 December 2026.** Deployment milestones below are dated
-evidence, not a live service-status indicator.
-
-| Area | Evidence |
-| --- | --- |
-| Automated verification | Offline tests cover the assistant, synthetic GTFS collection, infrastructure invariants and deployment preparation; paid providers are mocked |
-| AWS historical collection | Bronze collector deployed and live-validated in Sydney; two 10-minute benchmarks each archived 19/20 paired cycles with 38 successful feed requests; a finite 24-hour horizon was activated and verified on 3 December |
-| Agent evaluation | **14 single-turn golden cases**, dataset **v0.3.0**, with a fully reviewed real-LLM baseline |
-| Conversation continuity | Origin/destination/count follow-ups; validated Melbourne departure-time windows now retain context and retime PTV searches, with offline coverage |
-| Multi-turn evaluation | Five scripted offline scenarios covering eight turns, including reset and session-isolation checks |
-| Destination evaluation | Suite v0.1.0: six scenarios and eleven turns; saved Terra answers pass offline rescore after checker corrections; original reports retained |
-| Destination search | Full-buffer chronological preselection; 20 candidates and 10 pattern requests by default; opt-in conditional extension to 15 with latency safeguards |
-| Streamlit diagnostics | Opt-in, session-local sanitized trace capture; latest five requests can be downloaded as JSON |
-| Destination-aware agent tool | Origin/destination queries and follow-ups use fresh station searches and a bounded Python service |
-| Train-line disruptions | 19B live validation completed; query-time windows and conservative notice-focus hints preserve uncertainty |
-| Latest passenger presentation | 20A adds deterministic main/additional notice selection and ten scripted answer-quality cases; real-model wording review remains pending |
-| Structured departure display | Per-turn immutable snapshots render directly as cards without duplicate narratives; compact dated headers, uncertainty and important notices stay visible |
-| Train direction labels | Verified cityward/outbound descriptions reuse fetched stop evidence; ordinary or uncertain cases use familiar advertised service names, with attribution for central-city destinations; no extra requests or City Loop classification |
-
-The passenger assistant remains a prototype. The collector is a separate research
-workload; successful bounded tests do not establish production reliability or
-general model accuracy.
-
-## Historical train-data collection
-
-A standalone collector captures Transport Victoria GTFS-Realtime Trip Updates and
-Vehicle Positions, with reviewed static-GTFS provenance for the Belgrave/Lilydale
-pilot. It does not call OpenAI or run inside Streamlit.
-
-- **AWS Bronze:** compressed original protobuf snapshots and immutable manifests
-  in private S3; Scheduler, SQS and short-lived Lambda workers target 30-second
-  sampling. DynamoDB keeps permanent slot claims, attempt receipts, a global
-  lease, rate gate and persistent stop controls.
-- **Safety and reproducibility:** versioned SAM/CloudFormation and account-independent
-  IAM templates, hash-locked deployment dependencies, content-addressed artifacts,
-  disabled deployment defaults and separately approved finite collection windows.
-- **Live evidence:** the corrected dispatcher configuration is 30 seconds / 128 MB.
-  The confirmation's active cold handler took 10.101 seconds, leaving 19.899 seconds
-  of timeout headroom. All 38 capture references reconciled to 37 verified raw
-  objects; identical content was deduplicated rather than discarded.
-- **Scope:** local SQLite supports debugging; Silver/Gold pipelines and model
-  training are future work. Predictions are not observed station outcomes, stale
-  vehicle measurements remain visible, and occupancy fields were absent in the
-  reviewed samples.
-
-The initial 24-hour horizon was confirmed active on **3 December 2026** and was
-scheduled to stop new dispatches on **4 December 2026 at 12:15:59 UTC**, with
-bounded in-flight grace. This records the verified activation; consult owner
-health checks for current state. No indefinite collection is implied.
-
-Try the synthetic collector without credentials or network calls:
-
-```sh
-uv run --offline --frozen python -m data_collection.collect --dry-run
-uv run --offline --frozen python -m data_collection.deployment.validate
-```
-
-See the [collector guide](docs/data_collection.md), [AWS design](docs/data_collection_aws.md)
-and [current deployment and operations guide](docs/data_collection_operations.md).
-Builds, private account-specific configuration, captures and execution evidence
-remain local and Git-ignored.
+Live application: URL awaiting owner confirmation. Medium article:
+**Beyond the Prompt: Engineering Reliable Agentic AI** (forthcoming; link to be
+added after publication).
 
 ## What it does
 
@@ -95,9 +35,44 @@ remain local and Git-ignored.
 
 **Stack:** Python 3.11 | uv | HTTPX | Pydantic | OpenAI Responses API | Streamlit | pytest
 
+## Scope and limitations
+
+Hopwise supports metropolitan train departures, confirmed journeys on one
+train, disruption information and selected multi-turn follow-ups. Searches cover
+a limited upcoming-departure sample, not a complete timetable. It does not plan
+transfers or multi-leg journeys, optimise end-to-end routes, provide verified
+journey arrival-time estimates, send alerts or establish network-wide disruption
+coverage.
+
+Stopping-pattern verification and bounded destination-aware departure retrieval
+are available in the Python service layer.
+Destination-specific questions now use an agent tool, including through the
+existing chat entry point, with session-scoped origin/destination preferences.
+No dedicated destination selector has been added. Destination queries and
+continuity have scripted tests and a historical saved real-model run with
+offline answer checks; those small datasets do not establish general answer accuracy.
+
+For a manual live PTV contract check, run `uv run python smoke_stopping_pattern.py --live`
+with the existing PTV `.env` configuration. This requires explicit opt-in and
+does not use OpenAI. See the [diagnostic guide](docs/architecture.md#explicit-live-stopping-pattern-smoke-test)
+for output, coverage warnings and exit codes.
+
+An estimate is not an observed departure or a guarantee. A linked disruption
+does not prove that a particular train is delayed or cancelled. Date and stop
+annotations express limited structured evidence; they do not parse recurring
+operating hours from free text.
+
+The final answer is generated by an LLM and may still omit qualifications or
+misstate evidence. Small fixture-backed evaluations and author reviews help
+find regressions; they are not a claim of production readiness.
+
+Hopwise is an independent project and is not affiliated with PTV. Transport data
+comes from the [PTV Timetable API V3](https://timetableapi.ptv.vic.gov.au/swagger/ui/index).
+
 ## Engineering approach
 
-The LLM selects tools and writes the answer. Python validates arguments,
+A single agent uses a custom, sequential Python orchestration loop. The LLM
+selects tools and writes the answer. Python validates arguments,
 calculates signed estimate-versus-schedule differences and matches disruption IDs.
 The same API client and service layer support the UI, CLI, agent and evaluations.
 
@@ -107,7 +82,9 @@ The tools are `search_stations(query)`,
 `get_line_disruptions(line_name)` for train-line notices.
 Both destination-query IDs must come from unambiguous searches in the current
 turn; result limits are validated from 1 to 10. The orchestration
-allows at most five sequential tool-call rounds and returns controlled errors.
+allows at most five sequential tool executions and six model requests. After
+five tool executions, the sixth model request disables tools; another attempted
+tool call is rejected. Errors follow controlled handling paths.
 
 ```mermaid
 flowchart LR
@@ -120,11 +97,116 @@ flowchart LR
     Client --> PTV["PTV Timetable API V3"]
 ```
 
-Streamlit remembers only the origin name, optional destination name and last departure
-count for follow-ups. Each turn searches the required stations again before using
-their stop IDs and retrieves fresh departures and stopping patterns as needed.
-Previous answers and transport records are not fed
-back as current evidence. No LangChain or multi-agent framework is required.
+Caller-owned `ConversationState` retains validated station-name preferences,
+requested counts, departure-time windows, pending clarification roles and
+continuation metadata. For relevant queries, station identities are revalidated
+through fresh searches before using their IDs, and departures and stopping
+patterns are retrieved again as needed. Previous departure results are not reused
+as current evidence. No LangChain or multi-agent framework is required.
+
+## Current status
+
+**Documentation reviewed: 15 December 2026.** Historical evaluation and
+deployment results are dated evidence, not current accuracy or service-status
+measurements. Separate research capabilities are described [below](#historical-train-data-collection).
+
+| Area | Evidence |
+| --- | --- |
+| Automated verification | Offline tests cover the assistant, synthetic GTFS collection, infrastructure invariants and deployment preparation; paid providers are mocked |
+| Agent evaluation | **14 single-turn golden cases**, current dataset **v0.3.1**; the author-reviewed 24 November real-LLM baseline used v0.3.0 |
+| Conversation continuity | Origin/destination/count follow-ups; validated Melbourne departure-time windows now retain context and retime PTV searches, with offline coverage |
+| Multi-turn evaluation | Dataset v0.2.0: five scripted offline scenarios covering eight turns, including reset and session-isolation checks |
+| Destination evaluation | Suite v0.1.0: six scenarios and eleven turns; saved Terra answers pass offline rescore after checker corrections; original reports retained |
+| Destination search | Full-buffer chronological preselection; 20 candidates and 10 pattern requests by default; opt-in conditional extension to 15 with latency safeguards |
+| Streamlit diagnostics | Opt-in, session-local sanitized trace capture; latest five requests can be downloaded as JSON |
+| Destination-aware agent tool | Origin/destination queries and follow-ups use fresh station searches and a bounded Python service |
+| Train-line disruptions | 19B live validation completed; query-time windows and conservative notice-focus hints preserve uncertainty |
+| Notice and answer-quality evaluation | Deterministic main/additional notice selection and ten scripted answer-quality cases; these do not measure general real-model wording quality |
+| Structured departure display | Per-turn immutable snapshots render directly as cards without duplicate narratives; compact dated headers, uncertainty and important notices stay visible |
+| Train direction labels | Verified cityward/outbound descriptions reuse fetched stop evidence; ordinary or uncertain cases use familiar advertised service names, with attribution for central-city destinations; no extra requests or City Loop classification |
+
+The passenger assistant remains a prototype. Passing implementation tests and
+small fixture-backed evaluations does not establish general model accuracy or
+production reliability.
+
+## Evaluation
+
+The versioned [golden dataset](evals/dataset.json), v0.3.1, contains fourteen manually authored
+scenarios: normal departures, unknown and ambiguous stations, explicit result
+counts, early/late estimates, missing estimates, empty departures and a morning
+service associated with a late-night notice. Robustness cases add a PTV API failure,
+unresolved disruption details, mixed early/late/missing estimates, an untrusted
+instruction in a notice, and directly associated versus contextual notices.
+
+Current datasets:
+
+| Dataset | Version | Coverage |
+| --- | --- | --- |
+| [Single-turn](evals/dataset.json) | 0.3.1 | 14 cases |
+| [Basic multi-turn](evals/multiturn_dataset.json) | 0.2.0 | 5 scenarios / 8 turns |
+| [Destination](evals/destination_dataset.json) | 0.1.0 | 6 scenarios / 11 turns |
+| [Answer quality](evals/answer_quality_dataset.json) | 0.1.0 | 10 scripted cases |
+
+Scripted tests exercise implementation contracts. Explicitly enabled real-LLM
+evaluations use fixed PTV fixtures and reference timestamps. Manual end-to-end
+checks separately exercise the live app and providers; they are not an
+independent accuracy benchmark. Historical scores below apply to their saved
+model, instructions and dataset revision, rather than the current application
+in general.
+
+| Activity | LLM | PTV data | Purpose |
+| --- | --- | --- | --- |
+| `uv run --offline --frozen pytest -q` | Scripted | Mocked/fixture-backed | Verify implementation offline |
+| `uv run --offline --frozen python -m evals.multiturn --all` | Scripted | Fixed fixtures | Check five conversation scenarios and per-turn retrieval |
+| `uv run --offline --frozen python -m evals.multiturn --suite destination --all` | Scripted | Fixed fixtures | Check six destination scenarios across eleven turns, including refreshed answer facts |
+| `uv run --offline --frozen python -m benchmarks.destination --all` | None | Synthetic fixtures | Measure destination coverage, request counts and uncertainty under controlled virtual latency |
+| `uv run --offline --frozen python -m benchmarks.pattern_budgets` | None | Synthetic fixtures | Compare fixed and conditional request ceilings without changing production limits |
+| `uv run --offline --frozen python -m evals.answer_quality` | None | Synthetic fixtures | Check passenger facts, notice selection, uncertainty and scripted answer presentation |
+| `uv run --frozen python -m evals.multiturn --suite destination --all --real-llm --model gpt-6.1-terra` | Real, explicit opt-in | Fixed fixtures | Evaluate destination follow-ups; manual review required |
+| `uv run python -m evals.multiturn --real-llm --model gpt-6.1-terra --all` | Real, explicit opt-in | Fixed fixtures | Evaluate follow-ups and refreshed answer facts; manual review required |
+| `uv run python -m evals.run --all --real-llm --model gpt-6.1-terra` | Real, explicit opt-in | Fixed fixtures | Observe model behaviour reproducibly |
+| `uv run python -m evals.checks --run-dir evals/results/<run_id>` | None | Saved records | Score objective checks and aggregate manual labels |
+
+Real-LLM evaluations are explicitly invoked and never run in CI. Every real
+evaluation requires both `--real-llm` and an explicit
+`--model`; there is no environment-model fallback. See [API cost safety](docs/api_cost_safety.md)
+for allowlist configuration, request caps and local sanitized usage logs. These
+controls are not a global spending cap. Fixture misses fail closed, with no live
+PTV fallback. Results record model identifiers, prompt
+and tool-schema hashes, token usage and request coverage.
+
+### Historical reviewed baseline and passenger-wording run
+
+The **24 November 2026 single-turn baseline**, using dataset v0.3.0, completed
+all 14 scenarios with no execution errors or fixture misses. Its saved scores report:
+
+| Measure | Reviewed baseline |
+| --- | --- |
+| Tool selection | 14/14 cases |
+| Tool arguments | 26/26 checks |
+| Execution | 96/96 checks |
+| Structured source facts | 318/318 checks |
+| Author manual review | 14/14 cases reviewed; mean 2.0/2 for factual accuracy, grounding and relevance |
+
+These results describe a small synthetic dataset and project-author reviews.
+Source-fact checks validate retrieved records, not every statement in the final
+answer. They are not an independent assessment or a general accuracy estimate.
+
+The **25 November passenger-wording run** also completed 14/14 cases with no
+execution errors or fixture misses. Tool selection, argument, execution and source-fact
+checks passed, while **11/14 cases passed all mechanical checks**. The three
+failures are in the frozen exact-seconds wording contract: the early, late and
+mixed-delay scenarios now use the deliberately changed passenger descriptions.
+Manual review of this newer run is pending.
+
+The original expectations and historical labels have been preserved. A separately
+versioned wording contract is needed before comparing passenger-wording scores.
+See the [evaluation guide](docs/evaluation.md) for the methodology, historical
+nine-case results and compatibility details.
+
+Provenance: reviewed run `20261124T053840Z_6e246e64de05`; newer passenger-wording run
+`20261124T220639Z_31543e5b6a25`. Raw executions stay local under Git-ignored
+`evals/results/`; the golden cases, fixtures and evaluation code are in the repository.
 
 ## Quick start
 
@@ -290,10 +372,11 @@ the next two" then retains both stations and changes the count. A fresh general
 question such as "What are the next trains from Richmond?" clears the destination
 filter after a validated general departure request.
 
-Only origin/destination/count preferences persist. Ambiguous searches request
-clarification and preserve the last validated preferences without retrieving a
-guessed station's departures. Previous departure records are never current results. This is basic
-continuity, not full conversation-history memory.
+Ambiguous searches request clarification and preserve validated journey
+preferences without retrieving a guessed station's departures. Pending replies
+retain their origin/destination role. Time-window and continuation metadata guide
+fresh follow-ups; previous departure records never become current results. This
+is structured continuity, not full conversation-history memory.
 
 Python supplies deterministic passenger wording: 129 seconds becomes **"About 2 minutes
 late (estimated)"**, while 30 seconds early becomes **"Slightly early (estimated)"**.
@@ -323,70 +406,17 @@ automatically, while Python callers can opt in with `ConversationState`.
 These application commands use live PTV data; AI questions also call OpenAI
 and incur the API usage associated with your account. Tests do neither.
 
-## Evaluation
-
-The versioned [golden dataset](evals/dataset.json), v0.3.0, contains fourteen manually authored
-scenarios: normal departures, unknown and ambiguous stations, explicit result
-counts, early/late estimates, missing estimates, empty departures and a morning
-service associated with a late-night notice. Robustness cases add a PTV API failure,
-unresolved disruption details, mixed early/late/missing estimates, an untrusted
-instruction in a notice, and directly associated versus contextual notices.
-
-| Activity | LLM | PTV data | Purpose |
-| --- | --- | --- | --- |
-| `uv run --offline --frozen pytest -q` | Scripted | Mocked/fixture-backed | Verify implementation offline |
-| `uv run --offline --frozen python -m evals.multiturn --all` | Scripted | Fixed fixtures | Check five conversation scenarios and per-turn retrieval |
-| `uv run --offline --frozen python -m evals.multiturn --suite destination --all` | Scripted | Fixed fixtures | Check six destination scenarios across eleven turns, including refreshed answer facts |
-| `uv run --offline --frozen python -m benchmarks.destination --all` | None | Synthetic fixtures | Measure destination coverage, request counts and uncertainty under controlled virtual latency |
-| `uv run --offline --frozen python -m benchmarks.pattern_budgets` | None | Synthetic fixtures | Compare fixed and conditional request ceilings without changing production limits |
-| `uv run --offline --frozen python -m evals.answer_quality` | None | Synthetic fixtures | Check passenger facts, notice selection, uncertainty and scripted answer presentation |
-| `uv run --frozen python -m evals.multiturn --suite destination --all --real-llm --model gpt-6.1-terra` | Real, explicit opt-in | Fixed fixtures | Evaluate destination follow-ups; manual review required |
-| `uv run python -m evals.multiturn --real-llm --model gpt-6.1-terra --all` | Real, explicit opt-in | Fixed fixtures | Evaluate follow-ups and refreshed answer facts; manual review required |
-| `uv run python -m evals.run --all --real-llm --model gpt-6.1-terra` | Real, explicit opt-in | Fixed fixtures | Observe model behaviour reproducibly |
-| `uv run python -m evals.checks --run-dir evals/results/<run_id>` | None | Saved records | Score objective checks and aggregate manual labels |
-
-Real-LLM evaluations are explicitly invoked and never run in CI. Every real
-evaluation requires both `--real-llm` and an explicit
-`--model`; there is no environment-model fallback. See [API cost safety](docs/api_cost_safety.md)
-for allowlist configuration, request caps and local sanitized usage logs. These
-controls are not a global spending cap. Fixture misses fail closed, with no live
-PTV fallback. Results record model identifiers, prompt
-and tool-schema hashes, token usage and request coverage.
-
-### Reviewed baseline and latest run
-
-The **24 November 2026 single-turn baseline** completed all 14 scenarios with no
-execution errors or fixture misses. Its saved scores report:
-
-| Measure | Reviewed baseline |
-| --- | --- |
-| Tool selection | 14/14 cases |
-| Tool arguments | 26/26 checks |
-| Execution | 96/96 checks |
-| Structured source facts | 318/318 checks |
-| Author manual review | 14/14 cases reviewed; mean 2.0/2 for factual accuracy, grounding and relevance |
-
-These results describe a small synthetic dataset and project-author reviews.
-Source-fact checks validate retrieved records, not every statement in the final
-answer. They are not an independent assessment or a general accuracy estimate.
-
-The **25 November passenger-wording run** also completed 14/14 cases with no
-execution errors or fixture misses. Tool selection, argument, execution and source-fact
-checks passed, while **11/14 cases passed all mechanical checks**. The three
-failures are in the frozen exact-seconds wording contract: the early, late and
-mixed-delay scenarios now use the deliberately changed passenger descriptions.
-Manual review of this newer run is pending.
-
-The original expectations and historical labels have been preserved. A separately
-versioned wording contract is needed before comparing passenger-wording scores.
-See the [evaluation guide](docs/evaluation.md) for the methodology, historical
-nine-case results and compatibility details.
-
-Provenance: reviewed run `20261124T053840Z_6e246e64de05`; newer passenger-wording run
-`20261124T220639Z_31543e5b6a25`. Raw executions stay local under Git-ignored
-`evals/results/`; the golden cases, fixtures and evaluation code are in the repository.
-
 ## Repository guide
+
+Recommended reading path for the conversational MVP:
+
+1. [agent.py](agent.py): follow the bounded model/tool execution loop.
+2. [agent_tools.py](agent_tools.py): inspect strict schemas, validation and dispatch.
+3. [destination_service.py](destination_service.py): see bounded deterministic destination verification.
+4. [conversation.py](conversation.py): understand retained preferences and clarification roles.
+5. [agent_presentation.py](agent_presentation.py): trace structured results into immutable snapshots.
+6. [evals/](evals/): explore golden datasets, fixed fixtures and automated checks.
+7. [docs/evaluation.md](docs/evaluation.md): distinguish execution, answer recognition and manual scoring.
 
 | Path | Responsibility |
 | --- | --- |
@@ -404,7 +434,7 @@ Provenance: reviewed run `20261124T053840Z_6e246e64de05`; newer passenger-wordin
 | [agent_presentation.py](agent_presentation.py) | Optional, typed departure snapshots published only after a successful agent turn |
 | [streamlit_cards.py](streamlit_cards.py) | Render saved per-message departure snapshots without fetching data or parsing agent answers |
 | [agent_trace.py](agent_trace.py) | Optional sanitized execution snapshots |
-| [conversation.py](conversation.py) | Caller-owned origin/destination/count preferences and fresh-turn instructions |
+| [conversation.py](conversation.py) | Caller-owned station/count/time preferences, clarification roles and continuation metadata |
 | [streamlit_app.py](streamlit_app.py) / [ask_hopwise.py](ask_hopwise.py) | UI and terminal entry points |
 | [evals/](evals/) | Golden dataset, fixtures, transport, runner and offline checks |
 | [data_collection/](data_collection/) | Independent GTFS collection, raw Bronze storage, offline preparation and operational helpers |
@@ -415,33 +445,51 @@ Provenance: reviewed run `20261124T053840Z_6e246e64de05`; newer passenger-wordin
 The [test workflow](.github/workflows/tests.yml) installs locked dependencies and
 runs pytest on Python 3.11 on Linux and Windows. API credentials are not required.
 
-## Scope and limitations
+## Historical train-data collection
 
-Hopwise currently covers metropolitan trains and a limited upcoming-departure
-sample. It does not plan journeys, send alerts or establish network-wide
-disruption coverage.
+A standalone collector captures Transport Victoria GTFS-Realtime Trip Updates and
+Vehicle Positions, with reviewed static-GTFS provenance for the Belgrave/Lilydale
+pilot. This research workload is separate from the passenger MVP: it does not
+call OpenAI or run inside Streamlit. **Predictive ML models are not integrated
+into the passenger application.**
 
-Stopping-pattern verification and bounded destination-aware departure retrieval
-are available in the Python service layer.
-Destination-specific questions now use an agent tool, including through the
-existing chat entry point, with session-scoped origin/destination preferences.
-No dedicated destination selector has been added. Destination queries and
-continuity have scripted tests and a reviewed saved real-model baseline; those
-small datasets do not establish general answer accuracy.
+- **AWS Bronze:** compressed original protobuf snapshots and immutable manifests
+  in private S3; Scheduler, SQS and short-lived Lambda workers target 30-second
+  sampling. DynamoDB keeps permanent slot claims, attempt receipts, a global
+  lease, rate gate and persistent stop controls.
+- **Safety and reproducibility:** versioned SAM/CloudFormation and account-independent
+  IAM templates, hash-locked deployment dependencies, content-addressed artifacts,
+  disabled deployment defaults and separately approved finite collection windows.
+- **Live evidence:** two 10-minute benchmarks each archived 19/20 paired cycles
+  with 38 successful feed requests. The corrected dispatcher configuration is
+  30 seconds / 128 MB. The confirmation's active cold handler took 10.101 seconds,
+  leaving 19.899 seconds of timeout headroom. All 38 capture references reconciled
+  to 37 verified raw objects; identical content was deduplicated rather than discarded.
+- **Historical analytics:** versioned static GTFS preservation, offline Bronze
+  decoding and Parquet export, deterministic historical schedule matching,
+  Silver analytical datasets and an exploratory notebook are implemented.
+  Local SQLite supports debugging.
+- **Future modelling:** Gold/training datasets and predictive models remain
+  future work. Predictions are not observed station outcomes, stale vehicle
+  measurements remain visible, and occupancy fields were absent in the
+  reviewed samples.
 
-For a manual live PTV contract check, run `uv run python smoke_stopping_pattern.py --live`
-with the existing PTV `.env` configuration. This requires explicit opt-in and
-does not use OpenAI. See the [diagnostic guide](docs/architecture.md#explicit-live-stopping-pattern-smoke-test)
-for output, coverage warnings and exit codes.
+The initial 24-hour horizon was confirmed active on **3 December 2026** and was
+scheduled to stop new dispatches on **4 December 2026 at 12:15:59 UTC**, with
+bounded in-flight grace. This records the verified activation; consult owner
+health checks for current state. No indefinite collection is implied.
 
-An estimate is not an observed departure or a guarantee. A linked disruption
-does not prove that a particular train is delayed or cancelled. Date and stop
-annotations express limited structured evidence; they do not parse recurring
-operating hours from free text.
+Try the synthetic collector without credentials or network calls:
 
-The final answer is generated by an LLM and may still omit qualifications or
-misstate evidence. Small fixture-backed evaluations and author reviews help
-find regressions; they are not a claim of production readiness.
+```sh
+uv run --offline --frozen python -m data_collection.collect --dry-run
+uv run --offline --frozen python -m data_collection.deployment.validate
+```
 
-Hopwise is an independent project and is not affiliated with PTV. Transport data
-comes from the [PTV Timetable API V3](https://timetableapi.ptv.vic.gov.au/swagger/ui/index).
+See the [collector guide](docs/data_collection.md), [AWS design](docs/data_collection_aws.md)
+and [deployment and operations guide](docs/data_collection_operations.md).
+Offline research documentation covers [static preservation](docs/static_gtfs_archive.md),
+[Bronze decoding](docs/historical_bronze.md), [schedule matching](docs/historical_schedule_matching.md)
+and [Silver analytical datasets](docs/silver_analytical.md).
+Builds, private account-specific configuration, captures and execution evidence
+remain local and Git-ignored.

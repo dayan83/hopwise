@@ -19,13 +19,24 @@ Golden expectations, original saved answers and historical reports are unchanged
 new evaluation reports record the new checker version. No live rerun is required
 to exercise these checks.
 
-## Three execution modes
+## Evaluation and validation modes
 
 | Mode | Model | PTV boundary | External API calls |
 | --- | --- | --- | --- |
 | pytest | Scripted responses or a mocked SDK HTTP transport | Mocked responses/fixtures | None |
-| Evaluation CLI | Real OpenAI Responses client | `FixtureTransport` | OpenAI only |
-| Application UI/CLI | Real OpenAI client for AI questions | PTV HTTP client | PTV, plus OpenAI for AI questions |
+| Scripted evaluation CLI | Scripted responses (`evals.multiturn`, `evals.answer_quality`) | Fixed fixtures | None |
+| Explicit real-LLM evaluation | Real OpenAI Responses client; requires `--real-llm` and `--model` | `FixtureTransport` with fixed reference timestamps | OpenAI only |
+| Manual end-to-end validation | Application UI/CLI, with real OpenAI for AI questions | Live PTV HTTP client | PTV, plus OpenAI for AI questions |
+
+Current datasets are single-turn v0.3.1 (14 cases), basic multi-turn v0.2.0
+(5 scenarios / 8 turns), destination v0.1.0 (6 scenarios / 11 turns), and
+answer-quality v0.1.0 (10 scripted cases). Scripted success measures implementation
+behaviour, not model accuracy. Manual live checks test the actual integration;
+they are separate from fixed-fixture evaluation and are not run by offline tests.
+Historical results describe their recorded model, prompt and dataset revision,
+not general accuracy of the current application. Original run directories,
+operational traces and raw evidence remain private; the sanitized historical
+answer corpus and regression tests remain available in the repository.
 
 GitHub Actions runs only pytest. Installing dependencies requires package access;
 the tests themselves require no API keys and do not make PTV/OpenAI requests.
